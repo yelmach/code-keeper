@@ -1,0 +1,20 @@
+Vagrant.configure("2") do |config|
+  config.vm.box = "ubuntu/focal64" # Standard Ubuntu 20.04 LTS Base
+
+  config.vm.define "gitlab-local" do |gitlab|
+    gitlab.vm.hostname = "gitlab.local"
+    gitlab.vm.network "private_network", ip: "192.168.56.10"
+    
+    # GitLab requires a minimum of 4GB RAM to run smoothly locally
+    gitlab.vm.provider "virtualbox" do |v|
+      v.memory = 4096
+      v.cpus = 2
+    end
+
+    # Automatically invokes Ansible once the VM finishes booting
+    gitlab.vm.provision "ansible" do |ansible|
+      ansible.playbook = "playbook.yml"
+      ansible.inventory_path = "inventory.ini"
+    end
+  end
+end

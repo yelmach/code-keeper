@@ -1,0 +1,52 @@
+---
+- name: Deploy and Configure Local GitLab Engine & Runners
+  hosts: gitlab_servers
+  become: true
+  
+  tasks:
+    - name: System Layer - Install Necessary OS Dependencies
+      apt:
+        name:
+          - curl
+          - openssh-server
+          - ca-certificates
+          - tzdata
+          - perl
+        state: present
+        update_cache: yes
+
+    - name: Repository Layer - Download Official GitLab Setup Script
+      get_url:
+        url: https://packages.gitlab.com/install/repositories/gitlab/gitlab-ce/script.deb.sh
+        dest: /tmp/gitlab_repo_script.sh
+        mode: '0745'
+
+    - name: Repository Layer - Execute Repository Setup Script
+      command: /tmp/gitlab_repo_script.sh
+      args:
+        creates: /etc/apt/sources.list.d/gitlab_gitlab-ce.list
+
+    - name: Execution Layer - Install GitLab Community Edition
+      apt:
+        name: gitlab-ce
+        state: present
+
+    - name: Configuration Layer - Apply Baseline GitLab Settings
+      template:
+        src: gitlab.rb.j2
+        dest: /etc/gitlab/gitlab.rb
+      notify: Trigger GitLab Reconfigure
+
+    - name: Runner Layer - Download GitLab Runner Package Binary
+      get_url:
+        url: "https://gitlab-runner-downloads.s3.amazonaws.com/latest/deb/gitlab-runner_amd64.deb"
+        dest: "/tmp/gitlab-runner.deb"
+
+    - name: Runner Layer - Install GitLab Runner Software
+      apt:
+        deb: /tmp/gitlab-runner.deb
+        state: present
+
+  handlers:
+    - name: Trigger GitLab Reconfigure
+      command: gitlab-ctl reconfigure
