@@ -163,6 +163,251 @@
       command: gitlab-ctl start
       changed_when: true
 
+    - name: Wait for SonarQube API to become available
+      uri:
+        # /api/system/health requires a privileged token on recent SonarQube
+        # versions; /api/system/status is intentionally unauthenticated.
+        url: "{{ sonarqube_host_url }}/api/system/status"
+        method: GET
+        return_content: true
+        status_code: 200
+      register: sonarqube_health
+      retries: 60
+      delay: 10
+      until: >-
+        sonarqube_health.status | default(0) == 200 and
+        sonarqube_health.json is defined and
+        sonarqube_health.json.status | default('DOWN') == 'UP'
+
+    - name: Wait for SonarQube admin login to be accepted
+      uri:
+        url: "{{ sonarqube_host_url }}/api/authentication/login"
+        method: POST
+        body:
+          login: "{{ sonarqube_admin_user }}"
+          password: "{{ item }}"
+        body_format: form-urlencoded
+        follow_redirects: all
+        return_content: false
+        status_code: [200, 401]
+      register: sonarqube_auth
+      loop: "{{ sonarqube_admin_password_candidates | unique }}"
+      loop_control:
+        label: "SonarQube admin credential"
+      retries: 1
+      delay: 0
+      until: >-
+        sonarqube_auth.results is defined and
+        (sonarqube_auth.results
+        | selectattr('status', 'equalto', 200)
+        | selectattr('cookies_string', 'defined')
+        | list | length) > 0
+      failed_when: false
+      no_log: true
+      when: sonarqube_bootstrap_token | length == 0
+
+    - name: Stop when SonarQube admin credentials are invalid
+      fail:
+        msg: >-
+          SonarQube is running, but the admin credentials were rejected.
+          Set the real password with
+          -e 'sonarqube_admin_password=YOUR_SONAR_ADMIN_PASSWORD'
+          or export SONAR_ADMIN_PASSWORD before provisioning.
+          The password is the SonarQube admin password, not the GitLab root password.
+      when: >-
+        sonarqube_bootstrap_token | length == 0 and
+        (sonarqube_auth.results
+        | selectattr('status', 'equalto', 200)
+        | selectattr('cookies_string', 'defined')
+        | list | length) == 0
+
+    - name: Select the working SonarQube admin session
+      set_fact:
+        sonarqube_admin_session_cookie: >-
+          {{ sonarqube_auth.results
+          | selectattr('status', 'equalto', 200)
+          | selectattr('cookies_string', 'defined')
+          | map(attribute='cookies_string') | list | first }}
+        sonarqube_admin_cookies: >-
+          {{ sonarqube_auth.results
+          | selectattr('status', 'equalto', 200)
+          | selectattr('cookies', 'defined')
+          | map(attribute='cookies') | list | first }}
+      no_log: true
+      when: sonarqube_bootstrap_token | length == 0
+
+    - name: Use the SonarQube bootstrap token for API authentication
+      set_fact:
+        sonarqube_admin_auth_headers:
+          Authorization: "Bearer {{ sonarqube_bootstrap_token }}"
+      no_log: true
+      when: sonarqube_bootstrap_token | length > 0
+
+    - name: Use the SonarQube admin session for API authentication
+      set_fact:
+        sonarqube_admin_auth_headers:
+          Cookie: "{{ sonarqube_admin_session_cookie }}"
+          X-XSRF-TOKEN: "{{ sonarqube_admin_cookies['XSRF-TOKEN'] }}"
+      no_log: true
+      when: sonarqube_bootstrap_token | length == 0
+
+    - name: Verify SonarQube API authentication
+      uri:
+        url: "{{ sonarqube_host_url }}/api/user_tokens/search"
+        method: GET
+        headers: "{{ sonarqube_admin_auth_headers }}"
+        status_code: 200
+      no_log: true
+
+    - name: Revoke the previous SonarQube CI token when present
+      uri:
+        url: "{{ sonarqube_host_url }}/api/user_tokens/revoke"
+        method: POST
+        headers: "{{ sonarqube_admin_auth_headers }}"
+        body:
+          name: "{{ sonarqube_token_name }}"
+        body_format: form-urlencoded
+        status_code: [200, 204, 404]
+      no_log: true
+
+    - name: Generate a SonarQube token for GitLab CI
+      uri:
+        url: "{{ sonarqube_host_url }}/api/user_tokens/generate"
+        method: POST
+        headers: "{{ sonarqube_admin_auth_headers }}"
+        return_content: true
+        body:
+          name: "{{ sonarqube_token_name }}"
+        body_format: form-urlencoded
+        status_code: [200, 201]
+      register: sonarqube_token_response
+      retries: 12
+      delay: 10
+      until: sonarqube_token_response.json is defined and sonarqube_token_response.json.token is defined
+      no_log: true
+
+    - name: Generate a GitLab API token for project-variable management
+      command: >-
+        gitlab-rails runner -e production
+        "user = User.find_by_username('root');
+        user.personal_access_tokens.where(name: '{{ gitlab_api_token_name }}').active.each(&:revoke!);
+        token = user.personal_access_tokens.create!(name: '{{ gitlab_api_token_name }}',
+        scopes: [:api], expires_at: 365.days.from_now);
+        puts token.token"
+      register: gitlab_api_token_response
+      changed_when: true
+      failed_when: gitlab_api_token_response.stdout | trim | length == 0
+      no_log: true
+
+    - name: Configure GitLab API authentication headers
+      set_fact:
+        gitlab_api_headers:
+          PRIVATE-TOKEN: "{{ gitlab_api_token_response.stdout | trim }}"
+      no_log: true
+
+    - name: Locate each GitLab project by name for SonarQube
+      uri:
+        url: "http://{{ gitlab_domain }}/api/v4/projects"
+        method: GET
+        headers: "{{ gitlab_api_headers }}"
+        return_content: true
+        status_code: 200
+        params:
+          search: "{{ item }}"
+          per_page: 100
+      register: gitlab_project_search
+      loop: "{{ sonar_gitlab_projects }}"
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Resolve exact GitLab project IDs
+      set_fact:
+        sonar_gitlab_project_ids: >-
+          {{ sonar_gitlab_project_ids | default({}) | combine({
+            item: (
+              gitlab_project_search.results
+              | selectattr('item', 'equalto', item)
+              | map(attribute='json') | first | default([])
+              | selectattr('path', 'equalto', item)
+              | map(attribute='id') | first | default(0) | int
+            )
+          }) }}
+      loop: "{{ sonar_gitlab_projects }}"
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Report GitLab projects that need to be created or pushed
+      debug:
+        msg: >-
+          GitLab project '{{ item }}' was not found; SONAR_TOKEN was not added.
+          Create or push this project to the configured GitLab instance first.
+      loop: "{{ sonar_gitlab_projects }}"
+      loop_control:
+        label: "{{ item }}"
+      when: sonar_gitlab_project_ids[item] | int == 0
+
+    - name: Check whether SONAR_TOKEN already exists in each GitLab repo
+      uri:
+        url: >-
+          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/SONAR_TOKEN
+        method: GET
+        headers: "{{ gitlab_api_headers }}"
+        return_content: true
+        status_code: [200, 404]
+      register: gitlab_sonar_token_variable
+      loop: "{{ sonar_gitlab_projects }}"
+      loop_control:
+        label: "{{ item }}"
+      when: >-
+        sonar_gitlab_project_ids[item] | int > 0
+
+    - name: Create SONAR_TOKEN project variable when missing
+      uri:
+        url: >-
+          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables
+        method: POST
+        headers: "{{ gitlab_api_headers }}"
+        return_content: true
+        body:
+          key: SONAR_TOKEN
+          value: "{{ sonarqube_token_response.json.token }}"
+          protected: false
+          masked: true
+          variable_type: env_var
+        body_format: form-urlencoded
+        status_code: [200, 201]
+      loop: "{{ sonar_gitlab_projects }}"
+      loop_control:
+        label: "{{ item }}"
+      when: >-
+        sonar_gitlab_project_ids[item] | int > 0 and
+        (gitlab_sonar_token_variable.results | selectattr('item', 'equalto', item)
+        | map(attribute='status') | list | first | default(404)) == 404
+      no_log: true
+
+    - name: Update SONAR_TOKEN project variable when present
+      uri:
+        url: >-
+          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/SONAR_TOKEN
+        method: PUT
+        headers: "{{ gitlab_api_headers }}"
+        return_content: true
+        body:
+          value: "{{ sonarqube_token_response.json.token }}"
+          protected: false
+          masked: true
+          variable_type: env_var
+        body_format: form-urlencoded
+        status_code: [200]
+      loop: "{{ sonar_gitlab_projects }}"
+      loop_control:
+        label: "{{ item }}"
+      when: >-
+        sonar_gitlab_project_ids[item] | int > 0 and
+        (gitlab_sonar_token_variable.results | selectattr('item', 'equalto', item)
+        | map(attribute='status') | list | first | default(404)) == 200
+      no_log: true
+
     - name: Retrieve the GitLab Runner registration token
       command: gitlab-rails runner -e production "puts Gitlab::CurrentSettings.current_application_settings.runners_registration_token"
       register: gitlab_runner_token
