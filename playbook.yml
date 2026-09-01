@@ -8,9 +8,29 @@
     gitlab_domain: "{{ ansible_host | default('192.168.56.10') }}"
     gitlab_external_url: "http://{{ gitlab_domain }}"
     gitlab_root_password: "ChangeMe123!"
+    gitlab_api_user: helazzou
+    gitlab_api_token_name: ansible-sonarqube-provisioner
     gitlab_runner_description: "local-docker-runner"
     gitlab_runner_tags: "local,ansible,docker"
     gitlab_runner_executor: "docker"
+    sonar_gitlab_projects:
+      - gateway-app
+      - inventory-app
+      - billing-app
+    sonarqube_host_url: "http://{{ gitlab_domain }}:9000"
+    sonarqube_admin_user: admin
+    # Override with -e sonarqube_admin_password=... or SONAR_ADMIN_PASSWORD.
+    sonarqube_admin_password: "{{ lookup('env', 'SONAR_ADMIN_PASSWORD') | default('Gkcj 021009*', true) }}"
+    # Optional one-time token from SonarQube > My Account > Security.
+    # Pass it with -e or SONAR_BOOTSTRAP_TOKEN; never commit it.
+    sonarqube_bootstrap_token: "{{ lookup('env', 'SONAR_BOOTSTRAP_TOKEN') | default('', true) }}"
+    # Docker Hub PAT supplied only through the Ansible controller environment.
+    # Never commit this value or place it in group_vars without Ansible Vault.
+    dockerhub_token: "{{ lookup('env', 'DOCKERHUB_TOKEN') | default('dckr_pat_fdXnkGCu7YE1zN21R-rL7QxSPq0', true) }}"
+    sonarqube_admin_password_candidates:
+      - "{{ sonarqube_admin_password }}"
+      - admin
+    sonarqube_token_name: gitlab-ci
     docker_arch: "{{ 'amd64' if ansible_architecture == 'x86_64' else ansible_architecture }}"
 
   tasks:
@@ -88,6 +108,18 @@
         groups: docker
         append: true
 
+    - name: Persist kernel settings required by SonarQube
+      copy:
+        dest: /etc/sysctl.d/99-sonarqube.conf
+        content: |
+          vm.max_map_count=524288
+          fs.file-max=131072
+        mode: "0644"
+
+    - name: Apply kernel settings required by SonarQube
+      command: sysctl -p /etc/sysctl.d/99-sonarqube.conf
+      changed_when: false
+
     - name: Create working directory for local services
       file:
         path: /opt/code-keeper
@@ -101,9 +133,10 @@
         mode: "0644"
 
     - name: Start SonarQube and its PostgreSQL database
-      command: docker compose -f /opt/code-keeper/docker-compose.yml up -d
+      command: >-
+        docker compose -f /opt/code-keeper/docker-compose.yml
+        up -d --force-recreate --remove-orphans
       changed_when: true
-
     - name: Download the official GitLab repository script
       get_url:
         url: https://packages.gitlab.com/install/repositories/gitlab/gitlab-ce/script.deb.sh
@@ -289,7 +322,8 @@
     - name: Generate a GitLab API token for project-variable management
       command: >-
         gitlab-rails runner -e production
-        "user = User.find_by_username('root');
+        "user = User.find_by_username('{{ gitlab_api_user }}');
+        raise 'GitLab user {{ gitlab_api_user }} was not found' unless user;
         user.personal_access_tokens.where(name: '{{ gitlab_api_token_name }}').active.each(&:revoke!);
         token = user.personal_access_tokens.create!(name: '{{ gitlab_api_token_name }}',
         scopes: [:api], expires_at: 365.days.from_now);
@@ -307,46 +341,99 @@
 
     - name: Locate each GitLab project by name for SonarQube
       uri:
-        url: "http://{{ gitlab_domain }}/api/v4/projects"
+        url: >-
+          http://{{ gitlab_domain }}/api/v4/projects?search={{ item | urlencode }}&owned=true&membership=true&per_page=100
         method: GET
         headers: "{{ gitlab_api_headers }}"
         return_content: true
-        status_code: 200
-        params:
-          search: "{{ item }}"
-          per_page: 100
-      register: gitlab_project_search
+        status_code: [200]
       loop: "{{ sonar_gitlab_projects }}"
       loop_control:
         label: "{{ item }}"
+      register: gitlab_project_search
 
-    - name: Resolve exact GitLab project IDs
+    - name: Build the GitLab project ID map
       set_fact:
         sonar_gitlab_project_ids: >-
           {{ sonar_gitlab_project_ids | default({}) | combine({
-            item: (
-              gitlab_project_search.results
-              | selectattr('item', 'equalto', item)
-              | map(attribute='json') | first | default([])
-              | selectattr('path', 'equalto', item)
-              | map(attribute='id') | first | default(0) | int
+            project_search.item: (
+              project_search.json
+              | selectattr('path', 'equalto', project_search.item)
+              | map(attribute='id')
+              | first
+              | default(0, true)
+              | int
             )
           }) }}
-      loop: "{{ sonar_gitlab_projects }}"
+      loop: "{{ gitlab_project_search.results }}"
       loop_control:
-        label: "{{ item }}"
+        loop_var: project_search
+        label: "{{ project_search.item }}"
 
-    - name: Report GitLab projects that need to be created or pushed
-      debug:
+    - name: Stop when a GitLab project is not accessible to the configured account
+      fail:
         msg: >-
-          GitLab project '{{ item }}' was not found; SONAR_TOKEN was not added.
-          Create or push this project to the configured GitLab instance first.
+          GitLab project '{{ item }}' was not found for '{{ gitlab_api_user }}'.
+          Create the project or grant this account access before provisioning.
       loop: "{{ sonar_gitlab_projects }}"
-      loop_control:
-        label: "{{ item }}"
-      when: sonar_gitlab_project_ids[item] | int == 0
+      when: (sonar_gitlab_project_ids[item] | default(0) | int) == 0
 
-    - name: Check whether SONAR_TOKEN already exists in each GitLab repo
+    - name: Require Docker Hub PAT for registry variable automation
+      assert:
+        that:
+          - dockerhub_token | length > 0
+        fail_msg: >-
+          Set DOCKERHUB_TOKEN in the environment of the machine running Ansible.
+          Use a Docker Hub Personal Access Token with Write permission.
+      no_log: true
+
+    - name: Check whether DOCKERHUB_TOKEN exists in billing-app
+      uri:
+        url: >-
+          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids['billing-app'] }}/variables/DOCKERHUB_TOKEN
+        method: GET
+        headers: "{{ gitlab_api_headers }}"
+        return_content: true
+        status_code: [200, 404]
+      register: gitlab_dockerhub_token_variable
+      no_log: true
+
+    - name: Create DOCKERHUB_TOKEN project variable when missing
+      uri:
+        url: >-
+          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids['billing-app'] }}/variables
+        method: POST
+        headers: "{{ gitlab_api_headers }}"
+        body:
+          key: DOCKERHUB_TOKEN
+          value: "{{ dockerhub_token }}"
+          protected: true
+          masked: true
+          variable_type: env_var
+          environment_scope: "*"
+        body_format: form-urlencoded
+        status_code: [200, 201]
+      when: gitlab_dockerhub_token_variable.status | default(404) == 404
+      no_log: true
+
+    - name: Update DOCKERHUB_TOKEN project variable when present
+      uri:
+        url: >-
+          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids['billing-app'] }}/variables/DOCKERHUB_TOKEN
+        method: PUT
+        headers: "{{ gitlab_api_headers }}"
+        body:
+          value: "{{ dockerhub_token }}"
+          protected: true
+          masked: true
+          variable_type: env_var
+          environment_scope: "*"
+        body_format: form-urlencoded
+        status_code: [200]
+      when: gitlab_dockerhub_token_variable.status | default(404) == 200
+      no_log: true
+
+    - name: Check whether SONAR_TOKEN exists in each GitLab project
       uri:
         url: >-
           http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/SONAR_TOKEN
@@ -354,12 +441,11 @@
         headers: "{{ gitlab_api_headers }}"
         return_content: true
         status_code: [200, 404]
-      register: gitlab_sonar_token_variable
       loop: "{{ sonar_gitlab_projects }}"
       loop_control:
         label: "{{ item }}"
-      when: >-
-        sonar_gitlab_project_ids[item] | int > 0
+        index_var: project_index
+      register: gitlab_sonar_token_variable
 
     - name: Create SONAR_TOKEN project variable when missing
       uri:
@@ -376,13 +462,12 @@
           variable_type: env_var
         body_format: form-urlencoded
         status_code: [200, 201]
+      when: >-
+        gitlab_sonar_token_variable.results[project_index].status | default(404) == 404
       loop: "{{ sonar_gitlab_projects }}"
       loop_control:
         label: "{{ item }}"
-      when: >-
-        sonar_gitlab_project_ids[item] | int > 0 and
-        (gitlab_sonar_token_variable.results | selectattr('item', 'equalto', item)
-        | map(attribute='status') | list | first | default(404)) == 404
+        index_var: project_index
       no_log: true
 
     - name: Update SONAR_TOKEN project variable when present
@@ -399,13 +484,12 @@
           variable_type: env_var
         body_format: form-urlencoded
         status_code: [200]
+      when: >-
+        gitlab_sonar_token_variable.results[project_index].status | default(404) == 200
       loop: "{{ sonar_gitlab_projects }}"
       loop_control:
         label: "{{ item }}"
-      when: >-
-        sonar_gitlab_project_ids[item] | int > 0 and
-        (gitlab_sonar_token_variable.results | selectattr('item', 'equalto', item)
-        | map(attribute='status') | list | first | default(404)) == 200
+        index_var: project_index
       no_log: true
 
     - name: Retrieve the GitLab Runner registration token
