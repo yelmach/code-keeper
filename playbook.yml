@@ -4,6 +4,9 @@
   become: true
   gather_facts: true
 
+  vars_files:
+    - group_vars/all/vault.yml
+
   vars:
     gitlab_domain: "{{ ansible_host | default('192.168.56.10') }}"
     gitlab_external_url: "http://{{ gitlab_domain }}"
@@ -24,9 +27,8 @@
     # Optional one-time token from SonarQube > My Account > Security.
     # Pass it with -e or SONAR_BOOTSTRAP_TOKEN; never commit it.
     sonarqube_bootstrap_token: "{{ lookup('env', 'SONAR_BOOTSTRAP_TOKEN') | default('', true) }}"
-    # Docker Hub PAT supplied only through the Ansible controller environment.
-    # Never commit this value or place it in group_vars without Ansible Vault.
-    dockerhub_token: "{{ lookup('env', 'DOCKERHUB_TOKEN') | default('dckr_pat_fdXnkGCu7YE1zN21R-rL7QxSPq0', true) }}"
+    # Loaded from the encrypted Ansible Vault file.
+    dockerhub_token: "{{ vault_dockerhub_token | default('', true) }}"
     sonarqube_admin_password_candidates:
       - "{{ sonarqube_admin_password }}"
       - admin
@@ -387,21 +389,25 @@
           Use a Docker Hub Personal Access Token with Write permission.
       no_log: true
 
-    - name: Check whether DOCKERHUB_TOKEN exists in billing-app
+    - name: Check whether DOCKERHUB_TOKEN exists in each GitLab project
       uri:
         url: >-
-          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids['billing-app'] }}/variables/DOCKERHUB_TOKEN
+          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/DOCKERHUB_TOKEN
         method: GET
         headers: "{{ gitlab_api_headers }}"
         return_content: true
         status_code: [200, 404]
+      loop: "{{ sonar_gitlab_projects }}"
+      loop_control:
+        label: "{{ item }}"
+        index_var: project_index
       register: gitlab_dockerhub_token_variable
       no_log: true
 
     - name: Create DOCKERHUB_TOKEN project variable when missing
       uri:
         url: >-
-          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids['billing-app'] }}/variables
+          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables
         method: POST
         headers: "{{ gitlab_api_headers }}"
         body:
@@ -413,13 +419,18 @@
           environment_scope: "*"
         body_format: form-urlencoded
         status_code: [200, 201]
-      when: gitlab_dockerhub_token_variable.status | default(404) == 404
+      when: >-
+        gitlab_dockerhub_token_variable.results[project_index].status | default(404) == 404
+      loop: "{{ sonar_gitlab_projects }}"
+      loop_control:
+        label: "{{ item }}"
+        index_var: project_index
       no_log: true
 
     - name: Update DOCKERHUB_TOKEN project variable when present
       uri:
         url: >-
-          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids['billing-app'] }}/variables/DOCKERHUB_TOKEN
+          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/DOCKERHUB_TOKEN
         method: PUT
         headers: "{{ gitlab_api_headers }}"
         body:
@@ -430,7 +441,12 @@
           environment_scope: "*"
         body_format: form-urlencoded
         status_code: [200]
-      when: gitlab_dockerhub_token_variable.status | default(404) == 200
+      when: >-
+        gitlab_dockerhub_token_variable.results[project_index].status | default(404) == 200
+      loop: "{{ sonar_gitlab_projects }}"
+      loop_control:
+        label: "{{ item }}"
+        index_var: project_index
       no_log: true
 
     - name: Check whether SONAR_TOKEN exists in each GitLab project

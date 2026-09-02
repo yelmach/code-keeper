@@ -1,0 +1,6 @@
+# Copy this file to vault.yml, replace the value, then encrypt it with:
+# ansible-vault encrypt group_vars/all/vault.yml
+#
+# The encrypted vault.yml may be committed. Never commit this example with a
+# real token and never put the token in playbook.yml.
+vault_dockerhub_token: "replace-with-a-Docker-Hub-PAT-with-Write-permission"
