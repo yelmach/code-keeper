@@ -7,9 +7,28 @@ Vagrant.configure("2") do |config|
     
     # GitLab requires a minimum of 4GB RAM to run smoothly locally
     gitlab.vm.provider "virtualbox" do |v|
-      v.memory = 12000
+      v.memory = 10240 # 10 GB, in MB
       v.cpus = 6
     end
+
+    # Create and enable a persistent 6 GB swap file before running Ansible.
+    gitlab.vm.provision "shell", inline: <<-SHELL
+      SWAPFILE=/swapfile
+
+      if [ ! -f "$SWAPFILE" ]; then
+        fallocate -l 6G "$SWAPFILE"
+        chmod 600 "$SWAPFILE"
+        mkswap "$SWAPFILE"
+      fi
+
+      if ! grep -qE '^[[:space:]]*/swapfile[[:space:]]' /etc/fstab; then
+        echo "$SWAPFILE none swap sw 0 0" >> /etc/fstab
+      fi
+
+      if ! swapon --show=NAME | grep -qx "$SWAPFILE"; then
+        swapon "$SWAPFILE"
+      fi
+    SHELL
 
     # Automatically invokes Ansible once the VM finishes booting
     gitlab.vm.provision "ansible" do |ansible|
