@@ -47,3 +47,5 @@ terraform.rc
 ./gateway-app
 ./ineventory-app
 .vagrant/
+**/vault.yml
+**/vault.yaml
