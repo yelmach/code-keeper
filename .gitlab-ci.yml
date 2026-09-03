@@ -9,7 +9,7 @@ stages:
 variables:
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
   DOCKER_TLS_CERTDIR: "/certs"
-  SONAR_HOST_URL: "http://192.168.56.10:9000"
+  SONAR_HOST_URL: "http://51.170.142.217:9000"
 
 default:
   image: python:3.12-slim

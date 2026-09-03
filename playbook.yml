@@ -10,8 +10,9 @@
   vars:
     gitlab_domain: "{{ ansible_host | default('192.168.56.10') }}"
     gitlab_external_url: "http://{{ gitlab_domain }}"
+    gitlab_internal_url: "http://127.0.0.1"
     gitlab_root_password: "ChangeMe123!"
-    gitlab_api_user: helazzou
+    gitlab_api_user: root
     gitlab_api_token_name: ansible-sonarqube-provisioner
     gitlab_runner_description: "local-docker-runner"
     gitlab_runner_tags: "local,ansible,docker"
@@ -20,7 +21,9 @@
       - gateway-app
       - inventory-app
       - billing-app
-    sonarqube_host_url: "http://{{ gitlab_domain }}:9000"
+    # Ansible runs on the Oracle instance, so use loopback for local SonarQube
+    # health checks and API calls instead of depending on public-IP hairpinning.
+    sonarqube_host_url: "http://127.0.0.1:9000"
     sonarqube_admin_user: admin
     # Override with -e sonarqube_admin_password=... or SONAR_ADMIN_PASSWORD.
     sonarqube_admin_password: "{{ lookup('env', 'SONAR_ADMIN_PASSWORD') | default('Gkcj 021009*', true) }}"
@@ -34,9 +37,10 @@
       - admin
     sonarqube_token_name: gitlab-ci
     docker_arch: "{{ 'amd64' if ansible_architecture == 'x86_64' else ansible_architecture }}"
+    ssh_service_name: "{{ 'ssh' if ansible_os_family == 'Debian' else 'sshd' }}"
 
   tasks:
-    - name: Install base operating system dependencies
+    - name: Install base operating system dependencies on Debian-based systems
       apt:
         name:
           - apt-transport-https
@@ -50,44 +54,144 @@
           - postfix
         state: present
         update_cache: true
+      when: ansible_os_family == 'Debian'
 
-    - name: Set system timezone to UTC
+    - name: Install base operating system dependencies on Oracle Linux/RHEL
+      dnf:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg2
+          - openssh-server
+          - tzdata
+          - git
+          - perl
+          - postfix
+        state: present
+        update_cache: true
+      when: ansible_os_family == 'RedHat'
+
+    - name: Set system timezone to UTC on Debian-based systems
       copy:
         content: "UTC\n"
         dest: /etc/timezone
         mode: "0644"
+      when: ansible_os_family == 'Debian'
 
-    - name: Reconfigure timezone data
+    - name: Reconfigure timezone data on Debian-based systems
       command: dpkg-reconfigure -f noninteractive tzdata
       changed_when: false
+      when: ansible_os_family == 'Debian'
+
+    - name: Set system timezone to UTC on Oracle Linux/RHEL
+      command: timedatectl set-timezone UTC
+      changed_when: false
+      when: ansible_os_family == 'RedHat'
 
     - name: Ensure SSH service is enabled and running
       service:
-        name: ssh
+        name: "{{ ssh_service_name }}"
         state: started
         enabled: true
 
-    - name: Ensure Docker apt key directory exists
+    - name: Install firewalld on Oracle Linux/RHEL
+      dnf:
+        name: firewalld
+        state: present
+      when: ansible_os_family == 'RedHat'
+
+    - name: Ensure firewalld is enabled and running on Oracle Linux/RHEL
+      service:
+        name: firewalld
+        state: started
+        enabled: true
+      when: ansible_os_family == 'RedHat'
+
+    - name: Determine the default firewalld zone
+      command: firewall-cmd --get-default-zone
+      register: firewalld_default_zone
+      changed_when: false
+      when: ansible_os_family == 'RedHat'
+
+    - name: Check required firewalld services
+      command: >-
+        firewall-cmd --permanent
+        --zone={{ firewalld_default_zone.stdout | trim }}
+        --query-service={{ item }}
+      loop:
+        - ssh
+        - http
+        - https
+      register: firewalld_service_checks
+      changed_when: false
+      failed_when: false
+      loop_control:
+        index_var: firewalld_service_index
+      when: ansible_os_family == 'RedHat'
+
+    - name: Allow SSH and web traffic through firewalld
+      command: >-
+        firewall-cmd --permanent
+        --zone={{ firewalld_default_zone.stdout | trim }}
+        --add-service={{ item }}
+      loop:
+        - ssh
+        - http
+        - https
+      when:
+        - ansible_os_family == 'RedHat'
+        - firewalld_service_checks.results[firewalld_service_index].rc != 0
+      loop_control:
+        index_var: firewalld_service_index
+
+    - name: Check SonarQube port in firewalld
+      command: >-
+        firewall-cmd --permanent
+        --zone={{ firewalld_default_zone.stdout | trim }}
+        --query-port=9000/tcp
+      register: firewalld_sonarqube_port_check
+      changed_when: false
+      failed_when: false
+      when: ansible_os_family == 'RedHat'
+
+    - name: Allow SonarQube through firewalld
+      command: >-
+        firewall-cmd --permanent
+        --zone={{ firewalld_default_zone.stdout | trim }}
+        --add-port=9000/tcp
+      when:
+        - ansible_os_family == 'RedHat'
+        - firewalld_sonarqube_port_check.rc != 0
+
+    - name: Reload firewalld configuration
+      command: firewall-cmd --reload
+      changed_when: false
+      when: ansible_os_family == 'RedHat'
+
+    - name: Ensure Docker apt key directory exists on Debian-based systems
       file:
         path: /etc/apt/keyrings
         state: directory
         mode: "0755"
+      when: ansible_os_family == 'Debian'
 
-    - name: Add Docker repository GPG key
+    - name: Add Docker repository GPG key on Debian-based systems
       get_url:
         url: https://download.docker.com/linux/ubuntu/gpg
         dest: /etc/apt/keyrings/docker.asc
         mode: "0644"
+      when: ansible_os_family == 'Debian'
 
-    - name: Add Docker apt repository
+    - name: Add Docker apt repository on Debian-based systems
       apt_repository:
         repo: >
           deb [arch={{ docker_arch }} signed-by=/etc/apt/keyrings/docker.asc]
           https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable
         state: present
         filename: docker
+      when: ansible_os_family == 'Debian'
 
-    - name: Install Docker Engine and build dependencies
+    - name: Install Docker Engine and build dependencies on Debian-based systems
       apt:
         name:
           - docker-ce
@@ -97,6 +201,40 @@
           - docker-compose-plugin
         state: present
         update_cache: true
+      when: ansible_os_family == 'Debian'
+
+    - name: Install Docker repository dependencies on Oracle Linux/RHEL
+      dnf:
+        name: dnf-plugins-core
+        state: present
+        update_cache: true
+      when: ansible_os_family == 'RedHat'
+
+    - name: Add Docker repository GPG key on Oracle Linux/RHEL
+      get_url:
+        url: https://download.docker.com/linux/rhel/gpg
+        dest: /etc/pki/rpm-gpg/RPM-GPG-KEY-docker
+        mode: "0644"
+      when: ansible_os_family == 'RedHat'
+
+    - name: Add Docker repository on Oracle Linux/RHEL
+      get_url:
+        url: https://download.docker.com/linux/rhel/docker-ce.repo
+        dest: /etc/yum.repos.d/docker-ce.repo
+        mode: "0644"
+      when: ansible_os_family == 'RedHat'
+
+    - name: Install Docker Engine and build dependencies on Oracle Linux/RHEL
+      dnf:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+      when: ansible_os_family == 'RedHat'
 
     - name: Ensure Docker service is enabled and running
       service:
@@ -139,22 +277,45 @@
         docker compose -f /opt/code-keeper/docker-compose.yml
         up -d --force-recreate --remove-orphans
       changed_when: true
-    - name: Download the official GitLab repository script
+    - name: Download the official GitLab Debian repository script
       get_url:
         url: https://packages.gitlab.com/install/repositories/gitlab/gitlab-ce/script.deb.sh
         dest: /tmp/gitlab_repo_script.sh
         mode: "0755"
+      when: ansible_os_family == 'Debian'
 
-    - name: Configure the GitLab package repository
+    - name: Configure the GitLab Debian package repository
       command: /tmp/gitlab_repo_script.sh
       args:
         creates: /etc/apt/sources.list.d/gitlab_gitlab-ce.list
+      when: ansible_os_family == 'Debian'
 
-    - name: Install GitLab Community Edition
+    - name: Install GitLab Community Edition on Debian-based systems
       apt:
         name: gitlab-ce
         state: present
         update_cache: true
+      when: ansible_os_family == 'Debian'
+
+    - name: Download the official GitLab RPM repository script
+      get_url:
+        url: https://packages.gitlab.com/install/repositories/gitlab/gitlab-ce/script.rpm.sh
+        dest: /tmp/gitlab_repo_script.sh
+        mode: "0755"
+      when: ansible_os_family == 'RedHat'
+
+    - name: Configure the GitLab RPM package repository
+      command: /tmp/gitlab_repo_script.sh
+      args:
+        creates: /etc/yum.repos.d/gitlab_gitlab-ce.repo
+      when: ansible_os_family == 'RedHat'
+
+    - name: Install GitLab Community Edition on Oracle Linux/RHEL
+      dnf:
+        name: gitlab-ce
+        state: present
+        update_cache: true
+      when: ansible_os_family == 'RedHat'
 
     - name: Deploy GitLab configuration
       template:
@@ -163,22 +324,45 @@
         mode: "0644"
       notify: Reconfigure GitLab
 
-    - name: Download the official GitLab Runner repository script
+    - name: Download the official GitLab Runner Debian repository script
       get_url:
         url: https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.deb.sh
         dest: /tmp/gitlab_runner_repo_script.sh
         mode: "0755"
+      when: ansible_os_family == 'Debian'
 
-    - name: Configure the GitLab Runner package repository
+    - name: Configure the GitLab Runner Debian package repository
       command: /tmp/gitlab_runner_repo_script.sh
       args:
         creates: /etc/apt/sources.list.d/runner_gitlab-runner.list
+      when: ansible_os_family == 'Debian'
 
-    - name: Install GitLab Runner
+    - name: Install GitLab Runner on Debian-based systems
       apt:
         name: gitlab-runner
         state: present
         update_cache: true
+      when: ansible_os_family == 'Debian'
+
+    - name: Download the official GitLab Runner RPM repository script
+      get_url:
+        url: https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.rpm.sh
+        dest: /tmp/gitlab_runner_repo_script.sh
+        mode: "0755"
+      when: ansible_os_family == 'RedHat'
+
+    - name: Configure the GitLab Runner RPM package repository
+      command: /tmp/gitlab_runner_repo_script.sh
+      args:
+        creates: /etc/yum.repos.d/runner_gitlab-runner.repo
+      when: ansible_os_family == 'RedHat'
+
+    - name: Install GitLab Runner on Oracle Linux/RHEL
+      dnf:
+        name: gitlab-runner
+        state: present
+        update_cache: true
+      when: ansible_os_family == 'RedHat'
 
     - name: Flush handlers before runner registration
       meta: flush_handlers
@@ -324,11 +508,14 @@
     - name: Generate a GitLab API token for project-variable management
       command: >-
         gitlab-rails runner -e production
-        "user = User.find_by_username('{{ gitlab_api_user }}');
+        "require 'securerandom';
+        user = User.find_by_username('{{ gitlab_api_user }}');
         raise 'GitLab user {{ gitlab_api_user }} was not found' unless user;
         user.personal_access_tokens.where(name: '{{ gitlab_api_token_name }}').active.each(&:revoke!);
-        token = user.personal_access_tokens.create!(name: '{{ gitlab_api_token_name }}',
+        token = user.personal_access_tokens.create(name: '{{ gitlab_api_token_name }}',
         scopes: [:api], expires_at: 365.days.from_now);
+        token.set_token(SecureRandom.hex(10));
+        token.save!;
         puts token.token"
       register: gitlab_api_token_response
       changed_when: true
@@ -344,7 +531,7 @@
     - name: Locate each GitLab project by name for SonarQube
       uri:
         url: >-
-          http://{{ gitlab_domain }}/api/v4/projects?search={{ item | urlencode }}&owned=true&membership=true&per_page=100
+          {{ gitlab_internal_url }}/api/v4/projects?search={{ item | urlencode }}&owned=true&membership=true&per_page=100
         method: GET
         headers: "{{ gitlab_api_headers }}"
         return_content: true
@@ -372,12 +559,14 @@
         loop_var: project_search
         label: "{{ project_search.item }}"
 
-    - name: Stop when a GitLab project is not accessible to the configured account
-      fail:
+    - name: Report GitLab projects that are not created yet
+      debug:
         msg: >-
-          GitLab project '{{ item }}' was not found for '{{ gitlab_api_user }}'.
-          Create the project or grant this account access before provisioning.
+          GitLab project '{{ item }}' does not exist yet; skipping its CI/CD
+          variable configuration.
       loop: "{{ sonar_gitlab_projects }}"
+      loop_control:
+        label: "{{ item }}"
       when: (sonar_gitlab_project_ids[item] | default(0) | int) == 0
 
     - name: Require Docker Hub PAT for registry variable automation
@@ -392,7 +581,7 @@
     - name: Check whether DOCKERHUB_TOKEN exists in each GitLab project
       uri:
         url: >-
-          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/DOCKERHUB_TOKEN
+          {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/DOCKERHUB_TOKEN
         method: GET
         headers: "{{ gitlab_api_headers }}"
         return_content: true
@@ -403,11 +592,12 @@
         index_var: project_index
       register: gitlab_dockerhub_token_variable
       no_log: true
+      when: (sonar_gitlab_project_ids[item] | default(0) | int) > 0
 
     - name: Create DOCKERHUB_TOKEN project variable when missing
       uri:
         url: >-
-          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables
+          {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables
         method: POST
         headers: "{{ gitlab_api_headers }}"
         body:
@@ -420,6 +610,7 @@
         body_format: form-urlencoded
         status_code: [200, 201]
       when: >-
+        sonar_gitlab_project_ids[item] | default(0) | int > 0 and
         gitlab_dockerhub_token_variable.results[project_index].status | default(404) == 404
       loop: "{{ sonar_gitlab_projects }}"
       loop_control:
@@ -430,7 +621,7 @@
     - name: Update DOCKERHUB_TOKEN project variable when present
       uri:
         url: >-
-          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/DOCKERHUB_TOKEN
+          {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/DOCKERHUB_TOKEN
         method: PUT
         headers: "{{ gitlab_api_headers }}"
         body:
@@ -442,6 +633,7 @@
         body_format: form-urlencoded
         status_code: [200]
       when: >-
+        sonar_gitlab_project_ids[item] | default(0) | int > 0 and
         gitlab_dockerhub_token_variable.results[project_index].status | default(404) == 200
       loop: "{{ sonar_gitlab_projects }}"
       loop_control:
@@ -452,7 +644,7 @@
     - name: Check whether SONAR_TOKEN exists in each GitLab project
       uri:
         url: >-
-          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/SONAR_TOKEN
+          {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/SONAR_TOKEN
         method: GET
         headers: "{{ gitlab_api_headers }}"
         return_content: true
@@ -462,11 +654,13 @@
         label: "{{ item }}"
         index_var: project_index
       register: gitlab_sonar_token_variable
+      no_log: true
+      when: (sonar_gitlab_project_ids[item] | default(0) | int) > 0
 
     - name: Create SONAR_TOKEN project variable when missing
       uri:
         url: >-
-          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables
+          {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables
         method: POST
         headers: "{{ gitlab_api_headers }}"
         return_content: true
@@ -479,6 +673,7 @@
         body_format: form-urlencoded
         status_code: [200, 201]
       when: >-
+        sonar_gitlab_project_ids[item] | default(0) | int > 0 and
         gitlab_sonar_token_variable.results[project_index].status | default(404) == 404
       loop: "{{ sonar_gitlab_projects }}"
       loop_control:
@@ -489,7 +684,7 @@
     - name: Update SONAR_TOKEN project variable when present
       uri:
         url: >-
-          http://{{ gitlab_domain }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/SONAR_TOKEN
+          {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/SONAR_TOKEN
         method: PUT
         headers: "{{ gitlab_api_headers }}"
         return_content: true
@@ -501,6 +696,7 @@
         body_format: form-urlencoded
         status_code: [200]
       when: >-
+        sonar_gitlab_project_ids[item] | default(0) | int > 0 and
         gitlab_sonar_token_variable.results[project_index].status | default(404) == 200
       loop: "{{ sonar_gitlab_projects }}"
       loop_control:
@@ -525,7 +721,7 @@
       command: >
         gitlab-runner register
         --non-interactive
-        --url "{{ gitlab_external_url }}"
+        --url "http://127.0.0.1"
         --registration-token "{{ gitlab_runner_token.stdout | trim }}"
         --executor "{{ gitlab_runner_executor }}"
         --description "{{ gitlab_runner_description }}"
