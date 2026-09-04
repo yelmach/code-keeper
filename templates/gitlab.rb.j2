@@ -20,6 +20,8 @@ gitlab_rails['shared_runners_enabled'] = true
 
 gitlab_rails['gitlab_shell_ssh_port'] = 22
 nginx['enable'] = true
-nginx['redirect_http_to_https'] = false
+nginx['redirect_http_to_https'] = true
 
-letsencrypt['enable'] = false
+letsencrypt['enable'] = true
+letsencrypt['contact_email] = 'elazzouzi.hamza20@gmail.com'
+letsencrypt['auto_renew'] = true

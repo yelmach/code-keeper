@@ -8,8 +8,9 @@
     - group_vars/all/vault.yml
 
   vars:
-    gitlab_domain: "{{ ansible_host | default('192.168.56.10') }}"
-    gitlab_external_url: "http://{{ gitlab_domain }}"
+    # UPDATED: Domain name and external URL set to HTTPS
+    gitlab_domain: "gitlab.helazzou.codes"
+    gitlab_external_url: "https://{{ gitlab_domain }}"
     gitlab_internal_url: "http://127.0.0.1"
     gitlab_root_password: "ChangeMe123!"
     gitlab_api_user: root
@@ -25,12 +26,8 @@
     # health checks and API calls instead of depending on public-IP hairpinning.
     sonarqube_host_url: "http://127.0.0.1:9000"
     sonarqube_admin_user: admin
-    # Override with -e sonarqube_admin_password=... or SONAR_ADMIN_PASSWORD.
     sonarqube_admin_password: "{{ lookup('env', 'SONAR_ADMIN_PASSWORD') | default('Gkcj 021009*', true) }}"
-    # Optional one-time token from SonarQube > My Account > Security.
-    # Pass it with -e or SONAR_BOOTSTRAP_TOKEN; never commit it.
     sonarqube_bootstrap_token: "{{ lookup('env', 'SONAR_BOOTSTRAP_TOKEN') | default('', true) }}"
-    # Loaded from the encrypted Ansible Vault file.
     dockerhub_token: "{{ vault_dockerhub_token | default('', true) }}"
     sonarqube_admin_password_candidates:
       - "{{ sonarqube_admin_password }}"
@@ -277,6 +274,7 @@
         docker compose -f /opt/code-keeper/docker-compose.yml
         up -d --force-recreate --remove-orphans
       changed_when: true
+
     - name: Download the official GitLab Debian repository script
       get_url:
         url: https://packages.gitlab.com/install/repositories/gitlab/gitlab-ce/script.deb.sh
@@ -357,13 +355,6 @@
         creates: /etc/yum.repos.d/runner_gitlab-runner.repo
       when: ansible_os_family == 'RedHat'
 
-    - name: Install GitLab Runner on Oracle Linux/RHEL
-      dnf:
-        name: gitlab-runner
-        state: present
-        update_cache: true
-      when: ansible_os_family == 'RedHat'
-
     - name: Flush handlers before runner registration
       meta: flush_handlers
 
@@ -384,8 +375,6 @@
 
     - name: Wait for SonarQube API to become available
       uri:
-        # /api/system/health requires a privileged token on recent SonarQube
-        # versions; /api/system/status is intentionally unauthenticated.
         url: "{{ sonarqube_host_url }}/api/system/status"
         method: GET
         return_content: true
@@ -432,7 +421,6 @@
           Set the real password with
           -e 'sonarqube_admin_password=YOUR_SONAR_ADMIN_PASSWORD'
           or export SONAR_ADMIN_PASSWORD before provisioning.
-          The password is the SonarQube admin password, not the GitLab root password.
       when: >-
         sonarqube_bootstrap_token | length == 0 and
         (sonarqube_auth.results
@@ -717,18 +705,19 @@
         path: /etc/gitlab-runner/config.toml
         state: absent
     
+    # UPDATED: Registering against http://127.0.0.1 to avoid public IP hairpin timeouts
     - name: Register the shared local runner
       command: >
         gitlab-runner register
         --non-interactive
-        --url "http://127.0.0.1"
+        --url "{{ gitlab_internal_url }}"
         --registration-token "{{ gitlab_runner_token.stdout | trim }}"
         --executor "{{ gitlab_runner_executor }}"
         --description "{{ gitlab_runner_description }}"
         --tag-list "{{ gitlab_runner_tags }}"
         --docker-image "docker:24.0.7"
         --docker-privileged="true"
-        --run-untagged="false"
+        --run-untagged="true"
         --locked="false"
 
     - name: Ensure GitLab Runner is enabled and running
