@@ -11,7 +11,8 @@
     # UPDATED: Domain name and external URL set to HTTPS
     gitlab_domain: "gitlab.helazzou.codes"
     gitlab_external_url: "https://{{ gitlab_domain }}"
-    gitlab_internal_url: "http://127.0.0.1"
+    # Use the canonical HTTPS URL so redirects cannot change API POST requests.
+    gitlab_internal_url: "{{ gitlab_external_url }}"
     gitlab_root_password: "ChangeMe123!"
     gitlab_api_user: root
     gitlab_api_token_name: ansible-sonarqube-provisioner
@@ -33,7 +34,7 @@
       - "{{ sonarqube_admin_password }}"
       - admin
     sonarqube_token_name: gitlab-ci
-    docker_arch: "{{ 'amd64' if ansible_architecture == 'x86_64' else ansible_architecture }}"
+    docker_apt_distribution: "{{ ansible_distribution | lower }}"
     ssh_service_name: "{{ 'ssh' if ansible_os_family == 'Debian' else 'sshd' }}"
 
   tasks:
@@ -96,6 +97,37 @@
         name: firewalld
         state: present
       when: ansible_os_family == 'RedHat'
+
+    - name: Check for persistent IPv4 firewall rules on Debian-based systems
+      stat:
+        path: /etc/iptables/rules.v4
+      register: persistent_ipv4_rules
+      when: ansible_os_family == 'Debian'
+
+    - name: Allow GitLab HTTP and HTTPS through the Debian-based host firewall
+      iptables:
+        chain: INPUT
+        protocol: tcp
+        destination_port: "{{ item }}"
+        jump: ACCEPT
+        action: insert
+        rule_num: 1
+      loop: ["80", "443"]
+      when:
+        - ansible_os_family == 'Debian'
+        - persistent_ipv4_rules.stat.exists
+
+    - name: Persist GitLab HTTP and HTTPS access on Debian-based systems
+      # Edit only web access rules; do not save Docker's dynamic firewall chains.
+      lineinfile:
+        path: /etc/iptables/rules.v4
+        line: "-A INPUT -p tcp -m tcp --dport {{ item }} -j ACCEPT"
+        insertbefore: '^-A INPUT '
+        firstmatch: true
+      loop: ["80", "443"]
+      when:
+        - ansible_os_family == 'Debian'
+        - persistent_ipv4_rules.stat.exists
 
     - name: Ensure firewalld is enabled and running on Oracle Linux/RHEL
       service:
@@ -165,6 +197,13 @@
       changed_when: false
       when: ansible_os_family == 'RedHat'
 
+    - name: Determine the native APT architecture on Debian-based systems
+      command: dpkg --print-architecture
+      register: docker_dpkg_architecture
+      changed_when: false
+      check_mode: false
+      when: ansible_os_family == 'Debian'
+
     - name: Ensure Docker apt key directory exists on Debian-based systems
       file:
         path: /etc/apt/keyrings
@@ -174,18 +213,19 @@
 
     - name: Add Docker repository GPG key on Debian-based systems
       get_url:
-        url: https://download.docker.com/linux/ubuntu/gpg
+        url: "https://download.docker.com/linux/{{ docker_apt_distribution }}/gpg"
         dest: /etc/apt/keyrings/docker.asc
         mode: "0644"
       when: ansible_os_family == 'Debian'
 
     - name: Add Docker apt repository on Debian-based systems
-      apt_repository:
-        repo: >
-          deb [arch={{ docker_arch }} signed-by=/etc/apt/keyrings/docker.asc]
-          https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable
-        state: present
-        filename: docker
+      # Replace the managed file so a previous incorrect architecture is removed.
+      copy:
+        dest: /etc/apt/sources.list.d/docker.list
+        content: >
+          deb [arch={{ docker_arch | default(docker_dpkg_architecture.stdout | trim) }} signed-by=/etc/apt/keyrings/docker.asc]
+          https://download.docker.com/linux/{{ docker_apt_distribution }} {{ ansible_distribution_release }} stable
+        mode: "0644"
       when: ansible_os_family == 'Debian'
 
     - name: Install Docker Engine and build dependencies on Debian-based systems
@@ -320,6 +360,7 @@
         src: templates/gitlab.rb.j2
         dest: /etc/gitlab/gitlab.rb
         mode: "0644"
+        validate: /opt/gitlab/embedded/bin/ruby -c %s
       notify: Reconfigure GitLab
 
     - name: Download the official GitLab Runner Debian repository script
@@ -699,13 +740,14 @@
       failed_when: gitlab_runner_token.stdout | trim | length == 0
       retries: 60
       delay: 10
+      no_log: true
 
     - name: Remove stale runner config
       file:
         path: /etc/gitlab-runner/config.toml
         state: absent
     
-    # UPDATED: Registering against http://127.0.0.1 to avoid public IP hairpin timeouts
+    # Register directly over HTTPS, preserving the registration POST and TLS checks.
     - name: Register the shared local runner
       command: >
         gitlab-runner register
@@ -719,6 +761,7 @@
         --docker-privileged="true"
         --run-untagged="true"
         --locked="false"
+      no_log: true
 
     - name: Ensure GitLab Runner is enabled and running
       service:
