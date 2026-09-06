@@ -15,7 +15,8 @@ To successfully take this project from initial learning to architectural deploym
 
 * **Audit Checkpoint:** Verify implementation using explicit terminal commands:
 ```bash
-ansible-playbook -i inventory.ini site.yml --list-tasks
+cd ansible
+ansible-playbook -i inventory.ini playbook.yml --list-tasks --ask-vault-pass
 systemctl status gitlab-runsvdir.service
 
 ```

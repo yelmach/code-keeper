@@ -5,7 +5,7 @@ This guide is a working reference for the Ansible commands used most often when 
 Commands that contact a managed host assume you are in the repository root:
 
 ```bash
-cd /home/helazzou/Desktop/code-keeper
+cd /home/helazzou/Desktop/code-keeper/ansible
 ```
 
 ## Command families
