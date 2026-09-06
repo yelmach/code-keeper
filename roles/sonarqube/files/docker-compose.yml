@@ -1,4 +1,4 @@
-version: '3.9'
+version: "3.9"
 
 services:
   sonarqube:
@@ -43,3 +43,4 @@ volumes:
   sonarqube_logs_267:
   postgresql_267:
   postgresql_data_267:
+

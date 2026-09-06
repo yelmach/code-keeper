@@ -1,0 +1,142 @@
+---
+- name: Create working directory for local services
+  ansible.builtin.file:
+    path: /opt/code-keeper
+    state: directory
+    mode: "0755"
+
+- name: Copy Docker Compose stack for SonarQube
+  ansible.builtin.copy:
+    src: docker-compose.yml
+    dest: /opt/code-keeper/docker-compose.yml
+    mode: "0644"
+
+- name: Start SonarQube and its PostgreSQL database
+  ansible.builtin.command:
+    cmd: >-
+      docker compose -f /opt/code-keeper/docker-compose.yml
+      up -d --force-recreate --remove-orphans
+  changed_when: true
+
+- name: Wait for SonarQube API to become available
+  ansible.builtin.uri:
+    url: "{{ sonarqube_host_url }}/api/system/status"
+    method: GET
+    return_content: true
+    status_code: 200
+  register: sonarqube_health
+  retries: 60
+  delay: 10
+  until: >-
+    sonarqube_health.status | default(0) == 200 and
+    sonarqube_health.json is defined and
+    sonarqube_health.json.status | default('DOWN') == 'UP'
+
+- name: Wait for SonarQube admin login to be accepted
+  ansible.builtin.uri:
+    url: "{{ sonarqube_host_url }}/api/authentication/login"
+    method: POST
+    body:
+      login: "{{ sonarqube_admin_user }}"
+      password: "{{ item }}"
+    body_format: form-urlencoded
+    follow_redirects: all
+    return_content: false
+    status_code: [200, 401]
+  register: sonarqube_auth
+  loop: "{{ sonarqube_admin_password_candidates | unique }}"
+  loop_control:
+    label: SonarQube admin credential
+  retries: 1
+  delay: 0
+  until: >-
+    sonarqube_auth.results is defined and
+    (sonarqube_auth.results
+    | selectattr('status', 'equalto', 200)
+    | selectattr('cookies_string', 'defined')
+    | list | length) > 0
+  failed_when: false
+  no_log: true
+  when: sonarqube_bootstrap_token | length == 0
+
+- name: Stop when SonarQube admin credentials are invalid
+  ansible.builtin.fail:
+    msg: >-
+      SonarQube is running, but the admin credentials were rejected.
+      Set the real password with
+      -e 'sonarqube_admin_password=YOUR_SONAR_ADMIN_PASSWORD'
+      or export SONAR_ADMIN_PASSWORD before provisioning.
+  when: >-
+    sonarqube_bootstrap_token | length == 0 and
+    (sonarqube_auth.results
+    | selectattr('status', 'equalto', 200)
+    | selectattr('cookies_string', 'defined')
+    | list | length) == 0
+
+- name: Select the working SonarQube admin session
+  ansible.builtin.set_fact:
+    sonarqube_admin_session_cookie: >-
+      {{ sonarqube_auth.results
+      | selectattr('status', 'equalto', 200)
+      | selectattr('cookies_string', 'defined')
+      | map(attribute='cookies_string') | list | first }}
+    sonarqube_admin_cookies: >-
+      {{ sonarqube_auth.results
+      | selectattr('status', 'equalto', 200)
+      | selectattr('cookies', 'defined')
+      | map(attribute='cookies') | list | first }}
+  no_log: true
+  when: sonarqube_bootstrap_token | length == 0
+
+- name: Use the SonarQube bootstrap token for API authentication
+  ansible.builtin.set_fact:
+    sonarqube_admin_auth_headers:
+      Authorization: "Bearer {{ sonarqube_bootstrap_token }}"
+  no_log: true
+  when: sonarqube_bootstrap_token | length > 0
+
+- name: Use the SonarQube admin session for API authentication
+  ansible.builtin.set_fact:
+    sonarqube_admin_auth_headers:
+      Cookie: "{{ sonarqube_admin_session_cookie }}"
+      X-XSRF-TOKEN: "{{ sonarqube_admin_cookies['XSRF-TOKEN'] }}"
+  no_log: true
+  when: sonarqube_bootstrap_token | length == 0
+
+- name: Verify SonarQube API authentication
+  ansible.builtin.uri:
+    url: "{{ sonarqube_host_url }}/api/user_tokens/search"
+    method: GET
+    headers: "{{ sonarqube_admin_auth_headers }}"
+    status_code: 200
+  no_log: true
+
+- name: Revoke the previous SonarQube CI token when present
+  ansible.builtin.uri:
+    url: "{{ sonarqube_host_url }}/api/user_tokens/revoke"
+    method: POST
+    headers: "{{ sonarqube_admin_auth_headers }}"
+    body:
+      name: "{{ sonarqube_token_name }}"
+    body_format: form-urlencoded
+    status_code: [200, 204, 404]
+  no_log: true
+
+- name: Generate a SonarQube token for GitLab CI
+  ansible.builtin.uri:
+    url: "{{ sonarqube_host_url }}/api/user_tokens/generate"
+    method: POST
+    headers: "{{ sonarqube_admin_auth_headers }}"
+    return_content: true
+    body:
+      name: "{{ sonarqube_token_name }}"
+    body_format: form-urlencoded
+    status_code: [200, 201]
+  register: sonarqube_token_response
+  retries: 12
+  delay: 10
+  until: >-
+    sonarqube_token_response.json is defined and
+    sonarqube_token_response.json.token is defined
+  no_log: true
+
