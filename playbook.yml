@@ -40,33 +40,9 @@
     - firewall
     - docker
     - sonarqube
+    - gitlab
 
   tasks:
-    - name: Download the official GitLab repository script
-      get_url:
-        url: https://packages.gitlab.com/install/repositories/gitlab/gitlab-ce/script.deb.sh
-        dest: /tmp/gitlab_repo_script.sh
-        mode: "0755"
-
-    - name: Configure the GitLab package repository
-      command: /tmp/gitlab_repo_script.sh
-      args:
-        creates: /etc/apt/sources.list.d/gitlab_gitlab-ce.list
-
-    - name: Install GitLab Community Edition
-      apt:
-        name: gitlab-ce
-        state: present
-        update_cache: true
-
-    - name: Deploy GitLab configuration
-      template:
-        src: templates/gitlab.rb.j2
-        dest: /etc/gitlab/gitlab.rb
-        mode: "0644"
-        validate: /opt/gitlab/embedded/bin/ruby -c %s
-      notify: Reconfigure GitLab
-
     - name: Download the official GitLab Runner repository script
       get_url:
         url: https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.deb.sh
@@ -89,24 +65,6 @@
         name: gitlab-runner
         groups: docker
         append: true
-
-    - name: Flush handlers before runner registration
-      meta: flush_handlers
-
-    - name: Reconfigure GitLab
-      command: gitlab-ctl reconfigure
-      changed_when: true
-
-    - name: Wait until GitLab is ready
-      command: gitlab-ctl status
-      register: gitlab_status
-      retries: 60
-      delay: 10
-      until: gitlab_status.rc == 0
-
-    - name: Start GitLab
-      command: gitlab-ctl start
-      changed_when: true
 
     - name: Generate a GitLab API token for project-variable management
       command: >-
@@ -349,7 +307,3 @@
           - "GitLab is available at: {{ gitlab_external_url }}"
           - "Login as root with the password: {{ gitlab_root_password }}"
           - "Change the password immediately after the first login."
-
-  handlers:
-    - name: Reconfigure GitLab
-      command: gitlab-ctl reconfigure
