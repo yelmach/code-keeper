@@ -49,3 +49,53 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+  billing:
+    build: ./billing-app
+    environment:
+      BILLING_HOST: 0.0.0.0
+      BILLING_PORT: "8080"
+      BILLING_DB_HOST: postgres
+      BILLING_DB_PORT: "5432"
+      BILLING_DB_NAME: code_keeper_test
+      BILLING_DB_USER: test_user
+      BILLING_DB_PASSWORD: test_password
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_DEFAULT_USER: test_user
+      RABBITMQ_DEFAULT_PASS: test_password
+      RABBITMQ_QUEUE: billing_queue
+    ports:
+      - "127.0.0.1:18081:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  gateway:
+    build: ./api-gateway-app
+    environment:
+      GATEWAY_HOST: 0.0.0.0
+      GATEWAY_PORT: "3000"
+      INVENTORY_API_URL: http://inventory:8080
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_DEFAULT_USER: test_user
+      RABBITMQ_DEFAULT_PASS: test_password
+      RABBITMQ_QUEUE: billing_queue
+    ports:
+      - "127.0.0.1:13000:3000"
+    depends_on:
+      inventory:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
