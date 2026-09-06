@@ -1,0 +1,44 @@
+---
+- name: Install base operating system dependencies
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+      - openssh-server
+      - tzdata
+      - git
+      - perl
+      - postfix
+    state: present
+    update_cache: true
+
+- name: Set system timezone to UTC
+  ansible.builtin.copy:
+    content: "UTC\n"
+    dest: /etc/timezone
+    mode: "0644"
+
+- name: Reconfigure timezone data
+  ansible.builtin.command:
+    cmd: dpkg-reconfigure -f noninteractive tzdata
+  changed_when: false
+
+- name: Ensure SSH service is enabled and running
+  ansible.builtin.service:
+    name: ssh
+    state: started
+    enabled: true
+
+- name: Persist kernel settings required by SonarQube
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/99-sonarqube.conf
+    content: |
+      vm.max_map_count=524288
+      fs.file-max=131072
+    mode: "0644"
+
+- name: Apply kernel settings required by SonarQube
+  ansible.builtin.command:
+    cmd: sysctl -p /etc/sysctl.d/99-sonarqube.conf
+  changed_when: false

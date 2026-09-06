@@ -34,37 +34,11 @@
       - "{{ sonarqube_admin_password }}"
       - admin
     sonarqube_token_name: gitlab-ci
+
+  roles:
+    - common
+
   tasks:
-    - name: Install base operating system dependencies
-      apt:
-        name:
-          - ca-certificates
-          - curl
-          - gnupg
-          - openssh-server
-          - tzdata
-          - git
-          - perl
-          - postfix
-        state: present
-        update_cache: true
-
-    - name: Set system timezone to UTC
-      copy:
-        content: "UTC\n"
-        dest: /etc/timezone
-        mode: "0644"
-
-    - name: Reconfigure timezone data
-      command: dpkg-reconfigure -f noninteractive tzdata
-      changed_when: false
-
-    - name: Ensure SSH service is enabled and running
-      service:
-        name: ssh
-        state: started
-        enabled: true
-
     - name: Check for persistent IPv4 firewall rules
       stat:
         path: /etc/iptables/rules.v4
@@ -134,18 +108,6 @@
         name: docker
         state: started
         enabled: true
-
-    - name: Persist kernel settings required by SonarQube
-      copy:
-        dest: /etc/sysctl.d/99-sonarqube.conf
-        content: |
-          vm.max_map_count=524288
-          fs.file-max=131072
-        mode: "0644"
-
-    - name: Apply kernel settings required by SonarQube
-      command: sysctl -p /etc/sysctl.d/99-sonarqube.conf
-      changed_when: false
 
     - name: Create working directory for local services
       file:
