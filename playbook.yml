@@ -38,52 +38,9 @@
   roles:
     - common
     - firewall
+    - docker
 
   tasks:
-    - name: Determine the native APT architecture
-      command: dpkg --print-architecture
-      register: docker_dpkg_architecture
-      changed_when: false
-      check_mode: false
-
-    - name: Ensure Docker apt key directory exists
-      file:
-        path: /etc/apt/keyrings
-        state: directory
-        mode: "0755"
-
-    - name: Add Docker repository GPG key
-      get_url:
-        url: https://download.docker.com/linux/ubuntu/gpg
-        dest: /etc/apt/keyrings/docker.asc
-        mode: "0644"
-
-    - name: Add Docker apt repository
-      # Replace the managed file so a previous incorrect architecture is removed.
-      copy:
-        dest: /etc/apt/sources.list.d/docker.list
-        content: >
-          deb [arch={{ docker_dpkg_architecture.stdout | trim }} signed-by=/etc/apt/keyrings/docker.asc]
-          https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable
-        mode: "0644"
-
-    - name: Install Docker Engine and build dependencies
-      apt:
-        name:
-          - docker-ce
-          - docker-ce-cli
-          - containerd.io
-          - docker-buildx-plugin
-          - docker-compose-plugin
-        state: present
-        update_cache: true
-
-    - name: Ensure Docker service is enabled and running
-      service:
-        name: docker
-        state: started
-        enabled: true
-
     - name: Create working directory for local services
       file:
         path: /opt/code-keeper
