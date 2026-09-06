@@ -1,22 +1,24 @@
 ---
 - name: Create working directory for local services
   ansible.builtin.file:
-    path: /opt/code-keeper
+    path: "{{ sonarqube_work_directory }}"
     state: directory
     mode: "0755"
 
-- name: Copy Docker Compose stack for SonarQube
-  ansible.builtin.copy:
-    src: docker-compose.yml
-    dest: /opt/code-keeper/docker-compose.yml
-    mode: "0644"
+- name: Deploy Docker Compose stack for SonarQube
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ sonarqube_compose_file }}"
+    mode: "0600"
+  no_log: true
 
 - name: Start SonarQube and its PostgreSQL database
   ansible.builtin.command:
     cmd: >-
-      docker compose -f /opt/code-keeper/docker-compose.yml
+      docker compose -f {{ sonarqube_compose_file }}
       up -d --force-recreate --remove-orphans
   changed_when: true
+  when: not ansible_check_mode
 
 - name: Wait for SonarQube API to become available
   ansible.builtin.uri:
@@ -25,12 +27,13 @@
     return_content: true
     status_code: 200
   register: sonarqube_health
-  retries: 60
-  delay: 10
+  retries: "{{ sonarqube_health_retries }}"
+  delay: "{{ sonarqube_health_delay }}"
   until: >-
     sonarqube_health.status | default(0) == 200 and
     sonarqube_health.json is defined and
     sonarqube_health.json.status | default('DOWN') == 'UP'
+  when: not ansible_check_mode
 
 - name: Wait for SonarQube admin login to be accepted
   ansible.builtin.uri:
@@ -57,16 +60,18 @@
     | list | length) > 0
   failed_when: false
   no_log: true
-  when: sonarqube_bootstrap_token | length == 0
+  when: >-
+    not ansible_check_mode and
+    sonarqube_bootstrap_token | length == 0
 
 - name: Stop when SonarQube admin credentials are invalid
   ansible.builtin.fail:
     msg: >-
       SonarQube is running, but the admin credentials were rejected.
-      Set the real password with
-      -e 'sonarqube_admin_password=YOUR_SONAR_ADMIN_PASSWORD'
-      or export SONAR_ADMIN_PASSWORD before provisioning.
+      Set vault_sonarqube_admin_password in the encrypted vault, export
+      SONAR_ADMIN_PASSWORD, or provide a SonarQube bootstrap token.
   when: >-
+    not ansible_check_mode and
     sonarqube_bootstrap_token | length == 0 and
     (sonarqube_auth.results
     | selectattr('status', 'equalto', 200)
@@ -86,14 +91,18 @@
       | selectattr('cookies', 'defined')
       | map(attribute='cookies') | list | first }}
   no_log: true
-  when: sonarqube_bootstrap_token | length == 0
+  when: >-
+    not ansible_check_mode and
+    sonarqube_bootstrap_token | length == 0
 
 - name: Use the SonarQube bootstrap token for API authentication
   ansible.builtin.set_fact:
     sonarqube_admin_auth_headers:
       Authorization: "Bearer {{ sonarqube_bootstrap_token }}"
   no_log: true
-  when: sonarqube_bootstrap_token | length > 0
+  when: >-
+    not ansible_check_mode and
+    sonarqube_bootstrap_token | length > 0
 
 - name: Use the SonarQube admin session for API authentication
   ansible.builtin.set_fact:
@@ -101,7 +110,9 @@
       Cookie: "{{ sonarqube_admin_session_cookie }}"
       X-XSRF-TOKEN: "{{ sonarqube_admin_cookies['XSRF-TOKEN'] }}"
   no_log: true
-  when: sonarqube_bootstrap_token | length == 0
+  when: >-
+    not ansible_check_mode and
+    sonarqube_bootstrap_token | length == 0
 
 - name: Verify SonarQube API authentication
   ansible.builtin.uri:
@@ -110,6 +121,7 @@
     headers: "{{ sonarqube_admin_auth_headers }}"
     status_code: 200
   no_log: true
+  when: not ansible_check_mode
 
 - name: Revoke the previous SonarQube CI token when present
   ansible.builtin.uri:
@@ -121,6 +133,7 @@
     body_format: form-urlencoded
     status_code: [200, 204, 404]
   no_log: true
+  when: not ansible_check_mode
 
 - name: Generate a SonarQube token for GitLab CI
   ansible.builtin.uri:
@@ -133,10 +146,10 @@
     body_format: form-urlencoded
     status_code: [200, 201]
   register: sonarqube_token_response
-  retries: 12
-  delay: 10
+  retries: "{{ sonarqube_token_retries }}"
+  delay: "{{ sonarqube_token_delay }}"
   until: >-
     sonarqube_token_response.json is defined and
     sonarqube_token_response.json.token is defined
   no_log: true
-
+  when: not ansible_check_mode

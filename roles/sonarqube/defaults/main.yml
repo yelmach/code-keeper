@@ -1,0 +1,30 @@
+---
+sonarqube_work_directory: /opt/code-keeper
+sonarqube_compose_file: "{{ sonarqube_work_directory }}/docker-compose.yml"
+sonarqube_service_name: sonarqube
+# Keep this pinned because the later 26.8 release broke the authenticated API
+# workflow used by this playbook.
+sonarqube_image: sonarqube:26.7.0.124771-community
+sonarqube_container_name: sonarqube
+sonarqube_host_port: 9000
+sonarqube_container_port: 9000
+sonarqube_database_service_name: db
+sonarqube_database_image: postgres:15
+sonarqube_database_container_name: sonarqube-db
+sonarqube_database_host: "{{ sonarqube_database_service_name }}"
+sonarqube_database_port: 5432
+sonarqube_database_user: sonar
+sonarqube_database_name: sonarqube
+sonarqube_data_volume: sonarqube_data_267
+sonarqube_extensions_volume: sonarqube_extensions_267
+sonarqube_logs_volume: sonarqube_logs_267
+sonarqube_postgresql_volume: postgresql_267
+sonarqube_postgresql_data_volume: postgresql_data_267
+sonarqube_nofile_limit: 131072
+sonarqube_nproc_limit: 8192
+sonarqube_health_retries: 60
+sonarqube_health_delay: 10
+sonarqube_token_retries: 12
+sonarqube_token_delay: 10
+sonarqube_admin_password_candidates:
+  - "{{ sonarqube_admin_password }}"

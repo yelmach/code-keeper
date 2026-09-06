@@ -1,21 +1,13 @@
 ---
 - name: Install base operating system dependencies
   ansible.builtin.apt:
-    name:
-      - ca-certificates
-      - curl
-      - gnupg
-      - openssh-server
-      - tzdata
-      - git
-      - perl
-      - postfix
+    name: "{{ common_packages }}"
     state: present
     update_cache: true
 
-- name: Set system timezone to UTC
+- name: Set system timezone
   ansible.builtin.copy:
-    content: "UTC\n"
+    content: "{{ common_timezone }}\n"
     dest: /etc/timezone
     mode: "0644"
 
@@ -26,19 +18,19 @@
 
 - name: Ensure SSH service is enabled and running
   ansible.builtin.service:
-    name: ssh
+    name: "{{ common_ssh_service_name }}"
     state: started
     enabled: true
 
 - name: Persist kernel settings required by SonarQube
   ansible.builtin.copy:
-    dest: /etc/sysctl.d/99-sonarqube.conf
+    dest: "{{ common_sysctl_file }}"
     content: |
-      vm.max_map_count=524288
-      fs.file-max=131072
+      vm.max_map_count={{ sonarqube_vm_max_map_count }}
+      fs.file-max={{ sonarqube_fs_file_max }}
     mode: "0644"
 
 - name: Apply kernel settings required by SonarQube
   ansible.builtin.command:
-    cmd: sysctl -p /etc/sysctl.d/99-sonarqube.conf
+    cmd: "sysctl -p {{ common_sysctl_file }}"
   changed_when: false

@@ -1,0 +1,15 @@
+---
+common_packages:
+  - ca-certificates
+  - curl
+  - gnupg
+  - openssh-server
+  - tzdata
+  - git
+  - perl
+  - postfix
+common_timezone: UTC
+common_ssh_service_name: ssh
+common_sysctl_file: /etc/sysctl.d/99-sonarqube.conf
+sonarqube_vm_max_map_count: 524288
+sonarqube_fs_file_max: 131072

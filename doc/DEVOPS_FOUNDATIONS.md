@@ -25,6 +25,8 @@ You should recognize basic Linux concepts such as processes, files, users, servi
 4. [HTTPS](HTTPS.md) — certificates, TLS 1.3, encryption, trust, redirects, and TLS termination.
 5. [GitLab Runner](GITLAB_RUNNER.md) — runner identity, job scheduling, executors, containers, tokens, and results.
 
+Practical companion: [Ansible CLI command reference](ANSIBLE_CLI.md) — inventory inspection, ad hoc operations, playbook execution, Vault, roles, collections, and troubleshooting commands.
+
 ## One system, five responsibilities
 
 ```mermaid
@@ -97,4 +99,3 @@ Repeatable automation reduces drift between declared and observed state. It cann
 - [Internet protocol standards](https://www.rfc-editor.org/)
 - [TLS 1.3 specification](https://www.rfc-editor.org/rfc/rfc8446)
 - [GitLab Runner documentation](https://docs.gitlab.com/runner/)
-

@@ -8,7 +8,7 @@
       raise 'GitLab user {{ gitlab_api_user }} was not found' unless user;
       user.personal_access_tokens.where(name: '{{ gitlab_api_token_name }}').active.each(&:revoke!);
       token = user.personal_access_tokens.create(name: '{{ gitlab_api_token_name }}',
-      scopes: [:api], expires_at: 365.days.from_now);
+      scopes: [:api], expires_at: {{ gitlab_api_token_expiration_days }}.days.from_now);
       token.set_token(SecureRandom.hex(10));
       token.save!;
       puts token.token"
@@ -31,7 +31,7 @@
     headers: "{{ gitlab_api_headers }}"
     return_content: true
     status_code: [200]
-  loop: "{{ sonar_gitlab_projects }}"
+  loop: "{{ gitlab_projects }}"
   loop_control:
     label: "{{ item }}"
   register: gitlab_project_search
@@ -59,29 +59,20 @@
     msg: >-
       GitLab project '{{ item }}' does not exist yet; skipping its CI/CD
       variable configuration.
-  loop: "{{ sonar_gitlab_projects }}"
+  loop: "{{ gitlab_projects }}"
   loop_control:
     label: "{{ item }}"
   when: (sonar_gitlab_project_ids[item] | default(0) | int) == 0
 
-- name: Require Docker Hub PAT for registry variable automation
-  ansible.builtin.assert:
-    that:
-      - dockerhub_token | length > 0
-    fail_msg: >-
-      Set DOCKERHUB_TOKEN in the environment of the machine running Ansible.
-      Use a Docker Hub Personal Access Token with Write permission.
-  no_log: true
-
 - name: Check whether DOCKERHUB_TOKEN exists in each GitLab project
   ansible.builtin.uri:
     url: >-
-      {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/DOCKERHUB_TOKEN
+      {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/{{ gitlab_dockerhub_token_variable_name }}
     method: GET
     headers: "{{ gitlab_api_headers }}"
     return_content: true
     status_code: [200, 404]
-  loop: "{{ sonar_gitlab_projects }}"
+  loop: "{{ gitlab_projects }}"
   loop_control:
     label: "{{ item }}"
     index_var: project_index
@@ -96,7 +87,7 @@
     method: POST
     headers: "{{ gitlab_api_headers }}"
     body:
-      key: DOCKERHUB_TOKEN
+      key: "{{ gitlab_dockerhub_token_variable_name }}"
       value: "{{ dockerhub_token }}"
       protected: true
       masked: true
@@ -107,7 +98,7 @@
   when: >-
     sonar_gitlab_project_ids[item] | default(0) | int > 0 and
     gitlab_dockerhub_token_variable.results[project_index].status | default(404) == 404
-  loop: "{{ sonar_gitlab_projects }}"
+  loop: "{{ gitlab_projects }}"
   loop_control:
     label: "{{ item }}"
     index_var: project_index
@@ -116,7 +107,7 @@
 - name: Update DOCKERHUB_TOKEN project variable when present
   ansible.builtin.uri:
     url: >-
-      {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/DOCKERHUB_TOKEN
+      {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/{{ gitlab_dockerhub_token_variable_name }}
     method: PUT
     headers: "{{ gitlab_api_headers }}"
     body:
@@ -130,7 +121,7 @@
   when: >-
     sonar_gitlab_project_ids[item] | default(0) | int > 0 and
     gitlab_dockerhub_token_variable.results[project_index].status | default(404) == 200
-  loop: "{{ sonar_gitlab_projects }}"
+  loop: "{{ gitlab_projects }}"
   loop_control:
     label: "{{ item }}"
     index_var: project_index
@@ -139,12 +130,12 @@
 - name: Check whether SONAR_TOKEN exists in each GitLab project
   ansible.builtin.uri:
     url: >-
-      {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/SONAR_TOKEN
+      {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/{{ gitlab_sonarqube_token_variable_name }}
     method: GET
     headers: "{{ gitlab_api_headers }}"
     return_content: true
     status_code: [200, 404]
-  loop: "{{ sonar_gitlab_projects }}"
+  loop: "{{ gitlab_projects }}"
   loop_control:
     label: "{{ item }}"
     index_var: project_index
@@ -160,7 +151,7 @@
     headers: "{{ gitlab_api_headers }}"
     return_content: true
     body:
-      key: SONAR_TOKEN
+      key: "{{ gitlab_sonarqube_token_variable_name }}"
       value: "{{ sonarqube_token_response.json.token }}"
       protected: false
       masked: true
@@ -170,7 +161,7 @@
   when: >-
     sonar_gitlab_project_ids[item] | default(0) | int > 0 and
     gitlab_sonar_token_variable.results[project_index].status | default(404) == 404
-  loop: "{{ sonar_gitlab_projects }}"
+  loop: "{{ gitlab_projects }}"
   loop_control:
     label: "{{ item }}"
     index_var: project_index
@@ -179,7 +170,7 @@
 - name: Update SONAR_TOKEN project variable when present
   ansible.builtin.uri:
     url: >-
-      {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/SONAR_TOKEN
+      {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/{{ gitlab_sonarqube_token_variable_name }}
     method: PUT
     headers: "{{ gitlab_api_headers }}"
     return_content: true
@@ -193,7 +184,7 @@
   when: >-
     sonar_gitlab_project_ids[item] | default(0) | int > 0 and
     gitlab_sonar_token_variable.results[project_index].status | default(404) == 200
-  loop: "{{ sonar_gitlab_projects }}"
+  loop: "{{ gitlab_projects }}"
   loop_control:
     label: "{{ item }}"
     index_var: project_index

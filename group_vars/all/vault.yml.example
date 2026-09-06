@@ -1,6 +1,16 @@
-# Copy this file to vault.yml, replace the value, then encrypt it with:
+# Copy this file to vault.yml, replace the required placeholders, then encrypt:
 # ansible-vault encrypt group_vars/all/vault.yml
 #
-# The encrypted vault.yml may be committed. Never commit this example with a
-# real token and never put the token in playbook.yml.
+# The encrypted vault.yml may be committed. Never put real secrets in this
+# example, playbook.yml, role defaults, or role tasks.
+# Environment alternatives are GITLAB_ROOT_PASSWORD,
+# SONARQUBE_DATABASE_PASSWORD, SONAR_ADMIN_PASSWORD,
+# SONAR_BOOTSTRAP_TOKEN, and DOCKERHUB_TOKEN.
+vault_gitlab_root_password: "replace-with-a-strong-GitLab-root-password"
+# For an existing PostgreSQL volume, use its current password. Changing this
+# value alone does not rotate a password already stored inside PostgreSQL.
+vault_sonarqube_database_password: "replace-with-the-current-or-new-database-password"
+# Define either the admin password or the optional bootstrap token below.
+vault_sonarqube_admin_password: "replace-with-the-SonarQube-admin-password"
+vault_sonarqube_bootstrap_token: ""
 vault_dockerhub_token: "replace-with-a-Docker-Hub-PAT-with-Write-permission"

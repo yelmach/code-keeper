@@ -5,35 +5,60 @@
   gather_facts: true
 
   vars_files:
+    - group_vars/all/vars.yml
     - group_vars/all/vault.yml
 
-  vars:
-    # UPDATED: Domain name and external URL set to HTTPS
-    gitlab_domain: "gitlab.helazzou.codes"
-    gitlab_external_url: "https://{{ gitlab_domain }}"
-    # Use the canonical HTTPS URL so redirects cannot change API POST requests.
-    gitlab_internal_url: "{{ gitlab_external_url }}"
-    gitlab_root_password: "ChangeMe123!"
-    gitlab_api_user: root
-    gitlab_api_token_name: ansible-sonarqube-provisioner
-    gitlab_runner_description: "local-docker-runner"
-    gitlab_runner_tags: "local,ansible,docker"
-    gitlab_runner_executor: "docker"
-    sonar_gitlab_projects:
-      - gateway-app
-      - inventory-app
-      - billing-app
-    # Ansible runs on the Oracle instance, so use loopback for local SonarQube
-    # health checks and API calls instead of depending on public-IP hairpinning.
-    sonarqube_host_url: "http://127.0.0.1:9000"
-    sonarqube_admin_user: admin
-    sonarqube_admin_password: "{{ lookup('env', 'SONAR_ADMIN_PASSWORD') | default('Gkcj 021009*', true) }}"
-    sonarqube_bootstrap_token: "{{ lookup('env', 'SONAR_BOOTSTRAP_TOKEN') | default('', true) }}"
-    dockerhub_token: "{{ vault_dockerhub_token | default('', true) }}"
-    sonarqube_admin_password_candidates:
-      - "{{ sonarqube_admin_password }}"
-      - admin
-    sonarqube_token_name: gitlab-ci
+  pre_tasks:
+    - name: Validate GitLab root password secret
+      ansible.builtin.assert:
+        that:
+          - gitlab_root_password | default('', true) | string | length > 0
+        fail_msg: >-
+          Missing GitLab root password. Define vault_gitlab_root_password in
+          group_vars/all/vault.yml or export GITLAB_ROOT_PASSWORD.
+        quiet: true
+
+    - name: Validate SonarQube database password secret
+      ansible.builtin.assert:
+        that:
+          - >-
+            sonarqube_database_password
+            | default('', true)
+            | string
+            | length > 0
+        fail_msg: >-
+          Missing SonarQube database password. Define
+          vault_sonarqube_database_password in group_vars/all/vault.yml or
+          export SONARQUBE_DATABASE_PASSWORD.
+        quiet: true
+
+    - name: Validate Docker Hub token secret
+      ansible.builtin.assert:
+        that:
+          - dockerhub_token | default('', true) | string | length > 0
+        fail_msg: >-
+          Missing Docker Hub token. Define vault_dockerhub_token in
+          group_vars/all/vault.yml or export DOCKERHUB_TOKEN.
+        quiet: true
+
+    - name: Validate SonarQube API authentication secret
+      ansible.builtin.assert:
+        that:
+          - >-
+            sonarqube_bootstrap_token
+            | default('', true)
+            | string
+            | length > 0 or
+            sonarqube_admin_password
+            | default('', true)
+            | string
+            | length > 0
+        fail_msg: >-
+          Missing SonarQube API credentials. Define either
+          vault_sonarqube_bootstrap_token or vault_sonarqube_admin_password in
+          group_vars/all/vault.yml, or export SONAR_BOOTSTRAP_TOKEN or
+          SONAR_ADMIN_PASSWORD.
+        quiet: true
 
   roles:
     - common
@@ -41,13 +66,14 @@
     - docker
     - sonarqube
     - gitlab
-    - gitlab_projects
-    - gitlab_runner
+    - role: gitlab_projects
+      when: not ansible_check_mode
+    - role: gitlab_runner
+      when: not ansible_check_mode
 
   tasks:
-    - name: Display GitLab admin credentials
-      debug:
+    - name: Display GitLab access information
+      ansible.builtin.debug:
         msg:
           - "GitLab is available at: {{ gitlab_external_url }}"
-          - "Login as root with the password: {{ gitlab_root_password }}"
-          - "Change the password immediately after the first login."
+          - "Administrator username: {{ gitlab_api_user }}"
