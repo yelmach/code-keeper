@@ -103,7 +103,7 @@ architecture. As the DevOps engineer, your manager has tasked you with creating
 a pipeline that supports Agile methodologies and enables faster, more
 consistent deployments of the microservices.
 
-![code-keeper](resources/code-keeper.png)
+![code-keeper](./code-keeper.png)
 
 1. Use the provided [`crud-master` source
    code](https://github.com/01-edu/crud-master-py) and your `cloud-design` or
