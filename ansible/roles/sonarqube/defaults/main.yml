@@ -6,8 +6,11 @@ sonarqube_service_name: sonarqube
 # workflow used by this playbook.
 sonarqube_image: sonarqube:26.7.0.124771-community
 sonarqube_container_name: sonarqube
+sonarqube_bind_address: 127.0.0.1
+sonarqube_docker_network_name: code-keeper-ci
 sonarqube_host_port: 9000
 sonarqube_container_port: 9000
+sonarqube_ci_url: "http://{{ sonarqube_container_name }}:{{ sonarqube_container_port }}"
 sonarqube_database_service_name: db
 sonarqube_database_image: postgres:15
 sonarqube_database_container_name: sonarqube-db
@@ -26,5 +29,7 @@ sonarqube_health_retries: 60
 sonarqube_health_delay: 10
 sonarqube_token_retries: 12
 sonarqube_token_delay: 10
+sonarqube_secret_directory: /etc/code-keeper
+sonarqube_ci_token_file: "{{ sonarqube_secret_directory }}/sonarqube-ci-token"
 sonarqube_admin_password_candidates:
   - "{{ sonarqube_admin_password }}"

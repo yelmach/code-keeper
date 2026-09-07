@@ -1,26 +1,69 @@
 ---
-- name: Generate a GitLab API token for project-variable management
+- name: Create the protected automation directory
+  ansible.builtin.file:
+    path: "{{ gitlab_api_secret_directory }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Check for the GitLab automation token
+  ansible.builtin.stat:
+    path: "{{ gitlab_api_token_file }}"
+  register: gitlab_api_token_state
+
+- name: Read the existing GitLab automation token
+  ansible.builtin.slurp:
+    src: "{{ gitlab_api_token_file }}"
+  register: gitlab_api_token_file_content
+  no_log: true
+  when: gitlab_api_token_state.stat.exists
+
+- name: Select the existing GitLab automation token
+  ansible.builtin.set_fact:
+    gitlab_api_token: "{{ gitlab_api_token_file_content.content | b64decode | trim }}"
+  no_log: true
+  when: gitlab_api_token_state.stat.exists
+
+- name: Create the GitLab automation token once
   ansible.builtin.command:
     cmd: >-
       gitlab-rails runner -e production
       "require 'securerandom';
       user = User.find_by_username('{{ gitlab_api_user }}');
       raise 'GitLab user {{ gitlab_api_user }} was not found' unless user;
-      user.personal_access_tokens.where(name: '{{ gitlab_api_token_name }}').active.each(&:revoke!);
       token = user.personal_access_tokens.create(name: '{{ gitlab_api_token_name }}',
-      scopes: [:api], expires_at: {{ gitlab_api_token_expiration_days }}.days.from_now);
-      token.set_token(SecureRandom.hex(10));
+      scopes: [:api, :create_runner],
+      expires_at: {{ gitlab_api_token_expiration_days }}.days.from_now);
+      token.set_token(SecureRandom.hex(20));
       token.save!;
       puts token.token"
-  register: gitlab_api_token_response
+  register: gitlab_api_token_creation
   changed_when: true
-  failed_when: gitlab_api_token_response.stdout | trim | length == 0
+  failed_when: gitlab_api_token_creation.stdout | trim | length == 0
   no_log: true
+  when: not gitlab_api_token_state.stat.exists
+
+- name: Select the new GitLab automation token
+  ansible.builtin.set_fact:
+    gitlab_api_token: "{{ gitlab_api_token_creation.stdout | trim }}"
+  no_log: true
+  when: not gitlab_api_token_state.stat.exists
+
+- name: Persist the new GitLab automation token
+  ansible.builtin.copy:
+    content: "{{ gitlab_api_token }}\n"
+    dest: "{{ gitlab_api_token_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: not gitlab_api_token_state.stat.exists
 
 - name: Configure GitLab API authentication headers
   ansible.builtin.set_fact:
     gitlab_api_headers:
-      PRIVATE-TOKEN: "{{ gitlab_api_token_response.stdout | trim }}"
+      PRIVATE-TOKEN: "{{ gitlab_api_token }}"
   no_log: true
 
 - name: Locate each GitLab project by name for SonarQube
@@ -104,7 +147,7 @@
     index_var: project_index
   no_log: true
 
-- name: Update DOCKERHUB_TOKEN project variable when present
+- name: Update DOCKERHUB_TOKEN project variable when its configuration changed
   ansible.builtin.uri:
     url: >-
       {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/{{ gitlab_dockerhub_token_variable_name }}
@@ -120,7 +163,11 @@
     status_code: [200]
   when: >-
     sonar_gitlab_project_ids[item] | default(0) | int > 0 and
-    gitlab_dockerhub_token_variable.results[project_index].status | default(404) == 200
+    gitlab_dockerhub_token_variable.results[project_index].status | default(404) == 200 and
+    ((gitlab_dockerhub_token_variable.results[project_index].json.value | default('')) != dockerhub_token or
+    not gitlab_dockerhub_token_variable.results[project_index].json.protected | default(false) | bool or
+    not gitlab_dockerhub_token_variable.results[project_index].json.masked | default(false) | bool or
+    gitlab_dockerhub_token_variable.results[project_index].json.variable_type | default('') != 'env_var')
   loop: "{{ gitlab_projects }}"
   loop_control:
     label: "{{ item }}"
@@ -152,7 +199,7 @@
     return_content: true
     body:
       key: "{{ gitlab_sonarqube_token_variable_name }}"
-      value: "{{ sonarqube_token_response.json.token }}"
+      value: "{{ sonarqube_ci_token }}"
       protected: false
       masked: true
       variable_type: env_var
@@ -167,7 +214,7 @@
     index_var: project_index
   no_log: true
 
-- name: Update SONAR_TOKEN project variable when present
+- name: Update SONAR_TOKEN project variable when its configuration changed
   ansible.builtin.uri:
     url: >-
       {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/{{ gitlab_sonarqube_token_variable_name }}
@@ -175,7 +222,7 @@
     headers: "{{ gitlab_api_headers }}"
     return_content: true
     body:
-      value: "{{ sonarqube_token_response.json.token }}"
+      value: "{{ sonarqube_ci_token }}"
       protected: false
       masked: true
       variable_type: env_var
@@ -183,9 +230,72 @@
     status_code: [200]
   when: >-
     sonar_gitlab_project_ids[item] | default(0) | int > 0 and
-    gitlab_sonar_token_variable.results[project_index].status | default(404) == 200
+    gitlab_sonar_token_variable.results[project_index].status | default(404) == 200 and
+    ((gitlab_sonar_token_variable.results[project_index].json.value | default('')) != sonarqube_ci_token or
+    gitlab_sonar_token_variable.results[project_index].json.protected | default(true) | bool or
+    not gitlab_sonar_token_variable.results[project_index].json.masked | default(false) | bool or
+    gitlab_sonar_token_variable.results[project_index].json.variable_type | default('') != 'env_var')
   loop: "{{ gitlab_projects }}"
   loop_control:
     label: "{{ item }}"
     index_var: project_index
   no_log: true
+
+- name: Check whether SONAR_HOST_URL exists in each GitLab project
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/{{ gitlab_sonarqube_url_variable_name }}
+    method: GET
+    headers: "{{ gitlab_api_headers }}"
+    return_content: true
+    status_code: [200, 404]
+  loop: "{{ gitlab_projects }}"
+  loop_control:
+    label: "{{ item }}"
+    index_var: project_index
+  register: gitlab_sonar_url_variable
+  when: (sonar_gitlab_project_ids[item] | default(0) | int) > 0
+
+- name: Create SONAR_HOST_URL project variable when missing
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables
+    method: POST
+    headers: "{{ gitlab_api_headers }}"
+    body:
+      key: "{{ gitlab_sonarqube_url_variable_name }}"
+      value: "{{ sonarqube_ci_url }}"
+      protected: false
+      masked: false
+      variable_type: env_var
+    body_format: form-urlencoded
+    status_code: [200, 201]
+  loop: "{{ gitlab_projects }}"
+  loop_control:
+    label: "{{ item }}"
+    index_var: project_index
+  when: >-
+    sonar_gitlab_project_ids[item] | default(0) | int > 0 and
+    gitlab_sonar_url_variable.results[project_index].status | default(404) == 404
+
+- name: Update SONAR_HOST_URL project variable when its value changed
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects/{{ sonar_gitlab_project_ids[item] }}/variables/{{ gitlab_sonarqube_url_variable_name }}
+    method: PUT
+    headers: "{{ gitlab_api_headers }}"
+    body:
+      value: "{{ sonarqube_ci_url }}"
+      protected: false
+      masked: false
+      variable_type: env_var
+    body_format: form-urlencoded
+    status_code: 200
+  loop: "{{ gitlab_projects }}"
+  loop_control:
+    label: "{{ item }}"
+    index_var: project_index
+  when: >-
+    sonar_gitlab_project_ids[item] | default(0) | int > 0 and
+    gitlab_sonar_url_variable.results[project_index].status | default(404) == 200 and
+    gitlab_sonar_url_variable.results[project_index].json.value | default('') != sonarqube_ci_url

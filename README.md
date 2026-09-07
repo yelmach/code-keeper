@@ -162,8 +162,8 @@ The roles run in this order:
 | `firewall` | Persistent host rules for TCP 80 and 443 |
 | `docker` | Docker repository, packages, and service |
 | `sonarqube` | Internal SonarQube and PostgreSQL Compose stack, CI token |
-| `gitlab` | GitLab CE, HTTPS, and one-time automation credential setup |
-| `gitlab_projects` | Docker Hub and SonarQube project variables |
+| `gitlab` | GitLab CE and HTTPS configuration |
+| `gitlab_projects` | One-time automation credential and project variables |
 | `gitlab_runner` | One-time Runner creation and Docker-executor registration |
 
 GitLab and SonarQube automation tokens are created once and stored in root-only

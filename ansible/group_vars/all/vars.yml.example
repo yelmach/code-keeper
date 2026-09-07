@@ -6,7 +6,7 @@ gitlab_external_url: "https://{{ gitlab_domain }}"
 # changed into GET requests by an HTTP-to-HTTPS redirect.
 gitlab_internal_url: "{{ gitlab_external_url }}"
 gitlab_api_user: root
-gitlab_api_token_name: ansible-sonarqube-provisioner
+gitlab_api_token_name: ansible-control-plane
 gitlab_letsencrypt_contact_emails:
   - "your email here"
 
@@ -20,12 +20,14 @@ gitlab_projects:
 gitlab_runner_description: local-docker-runner
 gitlab_runner_tags: local,ansible,docker
 gitlab_runner_executor: docker
+gitlab_runner_privileged: false
 
 # Ansible runs on the same host as SonarQube, so loopback avoids relying on
 # public-IP hairpin routing for health checks and API calls.
 sonarqube_host_url: "http://127.0.0.1:{{ sonarqube_host_port }}"
+sonarqube_ci_url: "http://{{ sonarqube_container_name }}:{{ sonarqube_container_port }}"
 sonarqube_admin_user: admin
-sonarqube_token_name: gitlab-ci
+sonarqube_token_name: ansible-gitlab-ci
 
 # Secrets come from Ansible Vault first, with environment variables available
 # for local or CI execution. Empty values are rejected before provisioning.
