@@ -1,0 +1,46 @@
+---
+# Deployment-specific, non-secret settings.
+gitlab_domain: "gitlab domain name"
+gitlab_external_url: "https://{{ gitlab_domain }}"
+# Local components use the canonical HTTPS URL so API POST requests are not
+# changed into GET requests by an HTTP-to-HTTPS redirect.
+gitlab_internal_url: "{{ gitlab_external_url }}"
+gitlab_api_user: root
+gitlab_api_token_name: ansible-sonarqube-provisioner
+gitlab_letsencrypt_contact_emails:
+  - "your email here"
+
+gitlab_projects:
+# add here your gitlab projects
+  - "project1"
+  - "project2"
+  - "project3"
+  - "project4"
+
+gitlab_runner_description: local-docker-runner
+gitlab_runner_tags: local,ansible,docker
+gitlab_runner_executor: docker
+
+# Ansible runs on the same host as SonarQube, so loopback avoids relying on
+# public-IP hairpin routing for health checks and API calls.
+sonarqube_host_url: "http://127.0.0.1:{{ sonarqube_host_port }}"
+sonarqube_admin_user: admin
+sonarqube_token_name: gitlab-ci
+
+# Secrets come from Ansible Vault first, with environment variables available
+# for local or CI execution. Empty values are rejected before provisioning.
+gitlab_root_password: >-
+  {{ vault_gitlab_root_password
+     | default(lookup('env', 'GITLAB_ROOT_PASSWORD'), true) }}
+sonarqube_database_password: >-
+  {{ vault_sonarqube_database_password
+     | default(lookup('env', 'SONARQUBE_DATABASE_PASSWORD'), true) }}
+sonarqube_admin_password: >-
+  {{ vault_sonarqube_admin_password
+     | default(lookup('env', 'SONAR_ADMIN_PASSWORD'), true) }}
+sonarqube_bootstrap_token: >-
+  {{ vault_sonarqube_bootstrap_token
+     | default(lookup('env', 'SONAR_BOOTSTRAP_TOKEN'), true) }}
+dockerhub_token: >-
+  {{ vault_dockerhub_token
+     | default(lookup('env', 'DOCKERHUB_TOKEN'), true) }}

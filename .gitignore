@@ -49,3 +49,5 @@ terraform.rc
 .vagrant/
 **/vault.yml
 **/vault.yaml
+**/vars.yml
+**/vars.yaml

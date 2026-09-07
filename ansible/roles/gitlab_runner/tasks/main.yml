@@ -1,0 +1,63 @@
+---
+- name: Download the official GitLab Runner repository script
+  ansible.builtin.get_url:
+    url: "{{ gitlab_runner_repository_script_url }}"
+    dest: "{{ gitlab_runner_repository_script_path }}"
+    mode: "0755"
+
+- name: Configure the GitLab Runner package repository
+  ansible.builtin.command:
+    cmd: "{{ gitlab_runner_repository_script_path }}"
+    creates: "{{ gitlab_runner_repository_list_path }}"
+
+- name: Install GitLab Runner
+  ansible.builtin.apt:
+    name: "{{ gitlab_runner_package_name }}"
+    state: present
+    update_cache: true
+
+- name: Add gitlab-runner user to the docker group
+  ansible.builtin.user:
+    name: "{{ gitlab_runner_system_user }}"
+    groups: "{{ gitlab_runner_docker_group }}"
+    append: true
+
+- name: Retrieve the GitLab Runner registration token
+  ansible.builtin.command:
+    cmd: >-
+      gitlab-rails runner -e production
+      "puts Gitlab::CurrentSettings.current_application_settings.runners_registration_token"
+  register: gitlab_runner_token
+  changed_when: false
+  failed_when: gitlab_runner_token.stdout | trim | length == 0
+  retries: "{{ gitlab_runner_token_retries }}"
+  delay: "{{ gitlab_runner_token_delay }}"
+  no_log: true
+
+- name: Remove stale runner config
+  ansible.builtin.file:
+    path: "{{ gitlab_runner_config_path }}"
+    state: absent
+
+- name: Register the shared local runner
+  # Register directly over HTTPS, preserving the registration POST and TLS checks.
+  ansible.builtin.command:
+    cmd: >-
+      gitlab-runner register
+      --non-interactive
+      --url "{{ gitlab_internal_url }}"
+      --registration-token "{{ gitlab_runner_token.stdout | trim }}"
+      --executor "{{ gitlab_runner_executor }}"
+      --description "{{ gitlab_runner_description }}"
+      --tag-list "{{ gitlab_runner_tags }}"
+      --docker-image "{{ gitlab_runner_default_image }}"
+      --docker-privileged="{{ gitlab_runner_privileged | ternary('true', 'false') }}"
+      --run-untagged="{{ gitlab_runner_run_untagged | ternary('true', 'false') }}"
+      --locked="{{ gitlab_runner_locked | ternary('true', 'false') }}"
+  no_log: true
+
+- name: Ensure GitLab Runner is enabled and running
+  ansible.builtin.service:
+    name: "{{ gitlab_runner_service_name }}"
+    state: started
+    enabled: true

@@ -1,0 +1,36 @@
+---
+- name: Install base operating system dependencies
+  ansible.builtin.apt:
+    name: "{{ common_packages }}"
+    state: present
+    update_cache: true
+
+- name: Set system timezone
+  ansible.builtin.copy:
+    content: "{{ common_timezone }}\n"
+    dest: /etc/timezone
+    mode: "0644"
+
+- name: Reconfigure timezone data
+  ansible.builtin.command:
+    cmd: dpkg-reconfigure -f noninteractive tzdata
+  changed_when: false
+
+- name: Ensure SSH service is enabled and running
+  ansible.builtin.service:
+    name: "{{ common_ssh_service_name }}"
+    state: started
+    enabled: true
+
+- name: Persist kernel settings required by SonarQube
+  ansible.builtin.copy:
+    dest: "{{ common_sysctl_file }}"
+    content: |
+      vm.max_map_count={{ sonarqube_vm_max_map_count }}
+      fs.file-max={{ sonarqube_fs_file_max }}
+    mode: "0644"
+
+- name: Apply kernel settings required by SonarQube
+  ansible.builtin.command:
+    cmd: "sysctl -p {{ common_sysctl_file }}"
+  changed_when: false

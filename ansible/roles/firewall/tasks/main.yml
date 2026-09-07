@@ -1,0 +1,26 @@
+---
+- name: Check for persistent IPv4 firewall rules
+  ansible.builtin.stat:
+    path: "{{ firewall_persistent_ipv4_rules_file }}"
+  register: persistent_ipv4_rules
+
+- name: Allow GitLab HTTP and HTTPS through the host firewall
+  ansible.builtin.iptables:
+    chain: INPUT
+    protocol: tcp
+    destination_port: "{{ item }}"
+    jump: ACCEPT
+    action: insert
+    rule_num: 1
+  loop: "{{ firewall_web_ports }}"
+  when: persistent_ipv4_rules.stat.exists
+
+- name: Persist GitLab HTTP and HTTPS access
+  # Edit only web access rules; do not save Docker's dynamic firewall chains.
+  ansible.builtin.lineinfile:
+    path: "{{ firewall_persistent_ipv4_rules_file }}"
+    line: "-A INPUT -p tcp -m tcp --dport {{ item }} -j ACCEPT"
+    insertbefore: '^-A INPUT '
+    firstmatch: true
+  loop: "{{ firewall_web_ports }}"
+  when: persistent_ipv4_rules.stat.exists

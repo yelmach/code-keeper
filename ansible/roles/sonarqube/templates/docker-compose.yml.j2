@@ -1,0 +1,41 @@
+services:
+  {{ sonarqube_service_name }}:
+    image: {{ sonarqube_image | to_json }}
+    container_name: {{ sonarqube_container_name | to_json }}
+    restart: unless-stopped
+    depends_on:
+      - {{ sonarqube_database_service_name }}
+    ports:
+      - "{{ sonarqube_host_port }}:{{ sonarqube_container_port }}"
+    environment:
+      SONAR_JDBC_URL: {{ ('jdbc:postgresql://' ~ sonarqube_database_host ~ ':' ~ sonarqube_database_port ~ '/' ~ sonarqube_database_name) | to_json }}
+      SONAR_JDBC_USERNAME: {{ sonarqube_database_user | to_json }}
+      SONAR_JDBC_PASSWORD: {{ sonarqube_database_password | to_json }}
+    volumes:
+      - {{ sonarqube_data_volume }}:/opt/sonarqube/data
+      - {{ sonarqube_extensions_volume }}:/opt/sonarqube/extensions
+      - {{ sonarqube_logs_volume }}:/opt/sonarqube/logs
+    ulimits:
+      nofile:
+        soft: {{ sonarqube_nofile_limit }}
+        hard: {{ sonarqube_nofile_limit }}
+      nproc: {{ sonarqube_nproc_limit }}
+
+  {{ sonarqube_database_service_name }}:
+    image: {{ sonarqube_database_image | to_json }}
+    container_name: {{ sonarqube_database_container_name | to_json }}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: {{ sonarqube_database_user | to_json }}
+      POSTGRES_PASSWORD: {{ sonarqube_database_password | to_json }}
+      POSTGRES_DB: {{ sonarqube_database_name | to_json }}
+    volumes:
+      - {{ sonarqube_postgresql_volume }}:/var/lib/postgresql
+      - {{ sonarqube_postgresql_data_volume }}:/var/lib/postgresql/data
+
+volumes:
+  {{ sonarqube_data_volume }}:
+  {{ sonarqube_extensions_volume }}:
+  {{ sonarqube_logs_volume }}:
+  {{ sonarqube_postgresql_volume }}:
+  {{ sonarqube_postgresql_data_volume }}:

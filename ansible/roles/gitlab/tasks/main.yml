@@ -1,0 +1,48 @@
+---
+- name: Download the official GitLab repository script
+  ansible.builtin.get_url:
+    url: "{{ gitlab_repository_script_url }}"
+    dest: "{{ gitlab_repository_script_path }}"
+    mode: "0755"
+
+- name: Configure the GitLab package repository
+  ansible.builtin.command:
+    cmd: "{{ gitlab_repository_script_path }}"
+    creates: "{{ gitlab_repository_list_path }}"
+
+- name: Install GitLab Community Edition
+  ansible.builtin.apt:
+    name: "{{ gitlab_package_name }}"
+    state: present
+    update_cache: true
+
+- name: Deploy GitLab configuration
+  ansible.builtin.template:
+    src: gitlab.rb.j2
+    dest: "{{ gitlab_config_path }}"
+    mode: "0600"
+    validate: "{{ gitlab_config_validator }}"
+  no_log: true
+  notify: Reconfigure GitLab
+
+- name: Flush GitLab configuration handler
+  ansible.builtin.meta: flush_handlers
+
+- name: Reconfigure GitLab
+  ansible.builtin.command:
+    cmd: "{{ gitlab_ctl_command }} reconfigure"
+  changed_when: true
+
+- name: Wait until GitLab is ready
+  ansible.builtin.command:
+    cmd: "{{ gitlab_ctl_command }} status"
+  register: gitlab_status
+  retries: "{{ gitlab_ready_retries }}"
+  delay: "{{ gitlab_ready_delay }}"
+  until: gitlab_status.rc == 0
+  when: not ansible_check_mode
+
+- name: Start GitLab
+  ansible.builtin.command:
+    cmd: "{{ gitlab_ctl_command }} start"
+  changed_when: true

@@ -1,0 +1,79 @@
+---
+- name: Deploy and configure GitLab Community Edition and GitLab Runner
+  hosts: gitlab_servers
+  become: true
+  gather_facts: true
+
+  vars_files:
+    - group_vars/all/vars.yml
+    - group_vars/all/vault.yml
+
+  pre_tasks:
+    - name: Validate GitLab root password secret
+      ansible.builtin.assert:
+        that:
+          - gitlab_root_password | default('', true) | string | length > 0
+        fail_msg: >-
+          Missing GitLab root password. Define vault_gitlab_root_password in
+          group_vars/all/vault.yml or export GITLAB_ROOT_PASSWORD.
+        quiet: true
+
+    - name: Validate SonarQube database password secret
+      ansible.builtin.assert:
+        that:
+          - >-
+            sonarqube_database_password
+            | default('', true)
+            | string
+            | length > 0
+        fail_msg: >-
+          Missing SonarQube database password. Define
+          vault_sonarqube_database_password in group_vars/all/vault.yml or
+          export SONARQUBE_DATABASE_PASSWORD.
+        quiet: true
+
+    - name: Validate Docker Hub token secret
+      ansible.builtin.assert:
+        that:
+          - dockerhub_token | default('', true) | string | length > 0
+        fail_msg: >-
+          Missing Docker Hub token. Define vault_dockerhub_token in
+          group_vars/all/vault.yml or export DOCKERHUB_TOKEN.
+        quiet: true
+
+    - name: Validate SonarQube API authentication secret
+      ansible.builtin.assert:
+        that:
+          - >-
+            sonarqube_bootstrap_token
+            | default('', true)
+            | string
+            | length > 0 or
+            sonarqube_admin_password
+            | default('', true)
+            | string
+            | length > 0
+        fail_msg: >-
+          Missing SonarQube API credentials. Define either
+          vault_sonarqube_bootstrap_token or vault_sonarqube_admin_password in
+          group_vars/all/vault.yml, or export SONAR_BOOTSTRAP_TOKEN or
+          SONAR_ADMIN_PASSWORD.
+        quiet: true
+
+  roles:
+    - common
+    - firewall
+    - docker
+    - sonarqube
+    - gitlab
+    - role: gitlab_projects
+      when: not ansible_check_mode
+    - role: gitlab_runner
+      when: not ansible_check_mode
+
+  tasks:
+    - name: Display GitLab access information
+      ansible.builtin.debug:
+        msg:
+          - "GitLab is available at: {{ gitlab_external_url }}"
+          - "Administrator username: {{ gitlab_api_user }}"

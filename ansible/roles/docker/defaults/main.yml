@@ -1,0 +1,14 @@
+---
+docker_apt_keyring_directory: /etc/apt/keyrings
+docker_apt_key_url: https://download.docker.com/linux/ubuntu/gpg
+docker_apt_key_path: /etc/apt/keyrings/docker.asc
+docker_apt_repository_url: https://download.docker.com/linux/ubuntu
+docker_apt_repository_channel: stable
+docker_apt_repository_file: /etc/apt/sources.list.d/docker.list
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+docker_service_name: docker

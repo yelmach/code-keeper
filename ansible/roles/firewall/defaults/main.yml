@@ -1,0 +1,5 @@
+---
+firewall_persistent_ipv4_rules_file: /etc/iptables/rules.v4
+firewall_web_ports:
+  - "80"
+  - "443"

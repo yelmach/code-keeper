@@ -1,0 +1,15 @@
+---
+gitlab_runner_repository_script_url: https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.deb.sh
+gitlab_runner_repository_script_path: /tmp/gitlab_runner_repo_script.sh
+gitlab_runner_repository_list_path: /etc/apt/sources.list.d/runner_gitlab-runner.list
+gitlab_runner_package_name: gitlab-runner
+gitlab_runner_service_name: gitlab-runner
+gitlab_runner_system_user: gitlab-runner
+gitlab_runner_docker_group: docker
+gitlab_runner_config_path: /etc/gitlab-runner/config.toml
+gitlab_runner_default_image: docker:24.0.7
+gitlab_runner_privileged: true
+gitlab_runner_run_untagged: true
+gitlab_runner_locked: false
+gitlab_runner_token_retries: 60
+gitlab_runner_token_delay: 10
