@@ -1,0 +1,8 @@
+---
+- name: Apply SonarQube stack
+  ansible.builtin.command:
+    cmd: >-
+      docker compose -f {{ sonarqube_compose_file }}
+      up -d --remove-orphans
+  changed_when: true
+  when: not ansible_check_mode

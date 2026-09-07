@@ -1,4 +1,7 @@
 ---
 gitlab_api_token_expiration_days: 365
+gitlab_api_secret_directory: /etc/code-keeper
+gitlab_api_token_file: "{{ gitlab_api_secret_directory }}/gitlab-api-token"
 gitlab_dockerhub_token_variable_name: DOCKERHUB_TOKEN
 gitlab_sonarqube_token_variable_name: SONAR_TOKEN
+gitlab_sonarqube_url_variable_name: SONAR_HOST_URL

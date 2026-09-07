@@ -28,10 +28,21 @@
 - name: Flush GitLab configuration handler
   ansible.builtin.meta: flush_handlers
 
-- name: Reconfigure GitLab
+- name: Check whether all GitLab services are running
   ansible.builtin.command:
-    cmd: "{{ gitlab_ctl_command }} reconfigure"
+    cmd: "{{ gitlab_ctl_command }} status"
+  register: gitlab_initial_status
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Start GitLab when one or more services are stopped
+  ansible.builtin.command:
+    cmd: "{{ gitlab_ctl_command }} start"
   changed_when: true
+  when:
+    - not ansible_check_mode
+    - gitlab_initial_status.rc != 0
 
 - name: Wait until GitLab is ready
   ansible.builtin.command:
@@ -41,8 +52,3 @@
   delay: "{{ gitlab_ready_delay }}"
   until: gitlab_status.rc == 0
   when: not ansible_check_mode
-
-- name: Start GitLab
-  ansible.builtin.command:
-    cmd: "{{ gitlab_ctl_command }} start"
-  changed_when: true

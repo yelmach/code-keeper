@@ -21,40 +21,67 @@
     name: "{{ gitlab_runner_system_user }}"
     groups: "{{ gitlab_runner_docker_group }}"
     append: true
+  notify: Restart GitLab Runner
 
-- name: Retrieve the GitLab Runner registration token
-  ansible.builtin.command:
-    cmd: >-
-      gitlab-rails runner -e production
-      "puts Gitlab::CurrentSettings.current_application_settings.runners_registration_token"
-  register: gitlab_runner_token
-  changed_when: false
-  failed_when: gitlab_runner_token.stdout | trim | length == 0
-  retries: "{{ gitlab_runner_token_retries }}"
-  delay: "{{ gitlab_runner_token_delay }}"
-  no_log: true
-
-- name: Remove stale runner config
-  ansible.builtin.file:
+- name: Check whether GitLab Runner is already configured
+  ansible.builtin.stat:
     path: "{{ gitlab_runner_config_path }}"
-    state: absent
+  register: gitlab_runner_config
 
-- name: Register the shared local runner
-  # Register directly over HTTPS, preserving the registration POST and TLS checks.
+- name: Create an instance Runner when no local configuration exists
+  ansible.builtin.uri:
+    url: "{{ gitlab_internal_url }}/api/v4/user/runners"
+    method: POST
+    headers: "{{ gitlab_api_headers }}"
+    body:
+      runner_type: instance_type
+      description: "{{ gitlab_runner_description }}"
+      paused: false
+      locked: "{{ gitlab_runner_locked | bool }}"
+      run_untagged: "{{ gitlab_runner_run_untagged | bool }}"
+      tag_list: "{{ gitlab_runner_tags }}"
+      access_level: not_protected
+    body_format: form-urlencoded
+    return_content: true
+    status_code: 201
+  register: gitlab_runner_creation
+  no_log: true
+  when: not gitlab_runner_config.stat.exists
+
+- name: Register GitLab Runner with its authentication token
   ansible.builtin.command:
     cmd: >-
       gitlab-runner register
       --non-interactive
       --url "{{ gitlab_internal_url }}"
-      --registration-token "{{ gitlab_runner_token.stdout | trim }}"
+      --token "{{ gitlab_runner_creation.json.token }}"
       --executor "{{ gitlab_runner_executor }}"
-      --description "{{ gitlab_runner_description }}"
-      --tag-list "{{ gitlab_runner_tags }}"
       --docker-image "{{ gitlab_runner_default_image }}"
       --docker-privileged="{{ gitlab_runner_privileged | ternary('true', 'false') }}"
-      --run-untagged="{{ gitlab_runner_run_untagged | ternary('true', 'false') }}"
-      --locked="{{ gitlab_runner_locked | ternary('true', 'false') }}"
   no_log: true
+  when: not gitlab_runner_config.stat.exists
+
+- name: Protect the GitLab Runner configuration
+  ansible.builtin.file:
+    path: "{{ gitlab_runner_config_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Keep the Docker Runner privilege setting explicit
+  ansible.builtin.replace:
+    path: "{{ gitlab_runner_config_path }}"
+    regexp: '^(\s*privileged\s*=\s*).*$'
+    replace: '\g<1>{{ gitlab_runner_privileged | ternary("true", "false") }}'
+  notify: Restart GitLab Runner
+
+- name: Connect Runner jobs to the internal SonarQube network
+  ansible.builtin.lineinfile:
+    path: "{{ gitlab_runner_config_path }}"
+    regexp: '^\s*network_mode\s*='
+    line: '    network_mode = {{ sonarqube_docker_network_name | to_json }}'
+    insertafter: '^\s*\[runners\.docker\]\s*$'
+  notify: Restart GitLab Runner
 
 - name: Ensure GitLab Runner is enabled and running
   ansible.builtin.service:
