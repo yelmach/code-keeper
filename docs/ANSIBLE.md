@@ -1,6 +1,6 @@
 # Ansible: Converging Remote Systems on Declared State
 
-[Learning path](DEVOPS_FOUNDATIONS.md) · Next: [Docker](DOCKER.md)
+[Learning path](DEVOPS_FOUNDATIONS.md) · [Project module guide](ANSIBLE_MODULES.md) · Next: [Docker](DOCKER.md)
 
 ## Mental model and terminology
 

@@ -254,14 +254,13 @@ See [the test guide](docs/testing.md) for service-specific details.
 The repository contains working application code, test suites, container
 definitions, Ansible roles, and modular Terraform. CI/CD pipeline files,
 separate staging and production state, deployment promotion, and rollback jobs
-are not implemented yet. The [project checklist](docs/PROJECT_CHECKLIST.md)
-tracks these remaining items without treating planned work as complete.
+are not implemented yet.
 
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
-- [Project checklist](docs/PROJECT_CHECKLIST.md)
 - [Ansible command reference](docs/ANSIBLE_CLI.md)
+- [Ansible modules used by this project](docs/ANSIBLE_MODULES.md)
 - [DevOps foundations learning path](docs/DEVOPS_FOUNDATIONS.md)
 - [Ansible concepts](docs/ANSIBLE.md)
 - [Docker concepts](docs/DOCKER.md)
