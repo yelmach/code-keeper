@@ -60,28 +60,38 @@
     mode: "0700"
   when: not ansible_check_mode
 
-- name: Check for the SonarQube CI token
-  ansible.builtin.stat:
-    path: "{{ sonarqube_ci_token_file }}"
-  register: sonarqube_ci_token_state
+- name: Create the protected SonarQube project-token directory
+  ansible.builtin.file:
+    path: "{{ sonarqube_project_token_directory }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
   when: not ansible_check_mode
 
-- name: Read the existing SonarQube CI token
-  ansible.builtin.slurp:
-    src: "{{ sonarqube_ci_token_file }}"
-  register: sonarqube_ci_token_file_content
-  no_log: true
-  when:
-    - not ansible_check_mode
-    - sonarqube_ci_token_state.stat.exists
+- name: Check for the SonarQube automation token
+  ansible.builtin.stat:
+    path: "{{ sonarqube_automation_token_file }}"
+  register: sonarqube_automation_token_state
+  when: not ansible_check_mode
 
-- name: Select the existing SonarQube CI token
-  ansible.builtin.set_fact:
-    sonarqube_ci_token: "{{ sonarqube_ci_token_file_content.content | b64decode | trim }}"
+- name: Read the existing SonarQube automation token
+  ansible.builtin.slurp:
+    src: "{{ sonarqube_automation_token_file }}"
+  register: sonarqube_automation_token_file_content
   no_log: true
   when:
     - not ansible_check_mode
-    - sonarqube_ci_token_state.stat.exists
+    - sonarqube_automation_token_state.stat.exists
+
+- name: Select the existing SonarQube automation token
+  ansible.builtin.set_fact:
+    sonarqube_automation_token: >-
+      {{ sonarqube_automation_token_file_content.content | b64decode | trim }}
+  no_log: true
+  when:
+    - not ansible_check_mode
+    - sonarqube_automation_token_state.stat.exists
 
 - name: Wait for SonarQube admin login to be accepted
   ansible.builtin.uri:
@@ -102,7 +112,7 @@
   no_log: true
   when:
     - not ansible_check_mode
-    - not sonarqube_ci_token_state.stat.exists
+    - not sonarqube_automation_token_state.stat.exists
     - sonarqube_bootstrap_token | length == 0
 
 - name: Stop when SonarQube admin credentials are invalid
@@ -113,7 +123,7 @@
       SONAR_ADMIN_PASSWORD, or provide a SonarQube bootstrap token.
   when:
     - not ansible_check_mode
-    - not sonarqube_ci_token_state.stat.exists
+    - not sonarqube_automation_token_state.stat.exists
     - sonarqube_bootstrap_token | length == 0
     - >-
       (sonarqube_auth.results
@@ -136,7 +146,7 @@
   no_log: true
   when:
     - not ansible_check_mode
-    - not sonarqube_ci_token_state.stat.exists
+    - not sonarqube_automation_token_state.stat.exists
     - sonarqube_bootstrap_token | length == 0
 
 - name: Use the SonarQube bootstrap token for API authentication
@@ -146,7 +156,7 @@
   no_log: true
   when:
     - not ansible_check_mode
-    - not sonarqube_ci_token_state.stat.exists
+    - not sonarqube_automation_token_state.stat.exists
     - sonarqube_bootstrap_token | length > 0
 
 - name: Use the SonarQube admin session for API authentication
@@ -157,17 +167,17 @@
   no_log: true
   when:
     - not ansible_check_mode
-    - not sonarqube_ci_token_state.stat.exists
+    - not sonarqube_automation_token_state.stat.exists
     - sonarqube_bootstrap_token | length == 0
 
-- name: Create the SonarQube CI token once
+- name: Create the SonarQube automation token once
   ansible.builtin.uri:
     url: "{{ sonarqube_host_url }}/api/user_tokens/generate"
     method: POST
     headers: "{{ sonarqube_admin_auth_headers }}"
     return_content: true
     body:
-      name: "{{ sonarqube_token_name }}"
+      name: "{{ sonarqube_automation_token_name }}"
     body_format: form-urlencoded
     status_code: [200, 201]
   register: sonarqube_token_creation
@@ -179,24 +189,45 @@
   no_log: true
   when:
     - not ansible_check_mode
-    - not sonarqube_ci_token_state.stat.exists
+    - not sonarqube_automation_token_state.stat.exists
 
-- name: Select the new SonarQube CI token
+- name: Select the new SonarQube automation token
   ansible.builtin.set_fact:
-    sonarqube_ci_token: "{{ sonarqube_token_creation.json.token }}"
+    sonarqube_automation_token: "{{ sonarqube_token_creation.json.token }}"
   no_log: true
   when:
     - not ansible_check_mode
-    - not sonarqube_ci_token_state.stat.exists
+    - not sonarqube_automation_token_state.stat.exists
 
-- name: Persist the new SonarQube CI token
+- name: Persist the new SonarQube automation token
   ansible.builtin.copy:
-    content: "{{ sonarqube_ci_token }}\n"
-    dest: "{{ sonarqube_ci_token_file }}"
+    content: "{{ sonarqube_automation_token }}\n"
+    dest: "{{ sonarqube_automation_token_file }}"
     owner: root
     group: root
     mode: "0600"
   no_log: true
   when:
     - not ansible_check_mode
-    - not sonarqube_ci_token_state.stat.exists
+    - not sonarqube_automation_token_state.stat.exists
+
+- name: Authenticate later SonarQube API requests with the automation token
+  ansible.builtin.set_fact:
+    sonarqube_admin_auth_headers:
+      Authorization: "Bearer {{ sonarqube_automation_token }}"
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Initialize the SonarQube project token map
+  ansible.builtin.set_fact:
+    sonarqube_project_tokens: {}
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Configure each application SonarQube project and token
+  ansible.builtin.include_tasks: project.yml
+  loop: "{{ gitlab_application_projects }}"
+  loop_control:
+    loop_var: sonar_project
+    label: "{{ sonar_project.name }}"
+  when: not ansible_check_mode

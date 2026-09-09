@@ -30,6 +30,10 @@ sonarqube_health_delay: 10
 sonarqube_token_retries: 12
 sonarqube_token_delay: 10
 sonarqube_secret_directory: /etc/code-keeper
-sonarqube_ci_token_file: "{{ sonarqube_secret_directory }}/sonarqube-ci-token"
+sonarqube_automation_token_name: ansible-control-plane
+sonarqube_automation_token_file: "{{ sonarqube_secret_directory }}/sonarqube-automation-token"
+sonarqube_project_token_directory: "{{ sonarqube_secret_directory }}/sonarqube-project-tokens"
+sonarqube_legacy_token_name: ansible-gitlab-ci
+sonarqube_legacy_token_file: "{{ sonarqube_secret_directory }}/sonarqube-ci-token"
 sonarqube_admin_password_candidates:
   - "{{ sonarqube_admin_password }}"

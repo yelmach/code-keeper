@@ -10,12 +10,16 @@ gitlab_api_token_name: ansible-control-plane
 gitlab_letsencrypt_contact_emails:
   - "your email here"
 
-gitlab_projects:
-# add here your gitlab projects
-  - "project1"
-  - "project2"
-  - "project3"
-  - "project4"
+gitlab_application_projects:
+  - name: api-gateway-app
+    sonar_project_key: api-gateway-app
+    default_branch: main
+  - name: inventory-app
+    sonar_project_key: inventory-app
+    default_branch: main
+  - name: billing-app
+    sonar_project_key: billing-app
+    default_branch: main
 
 gitlab_runner_description: local-docker-runner
 gitlab_runner_tags: local,ansible,docker
@@ -27,7 +31,6 @@ gitlab_runner_privileged: false
 sonarqube_host_url: "http://127.0.0.1:{{ sonarqube_host_port }}"
 sonarqube_ci_url: "http://{{ sonarqube_container_name }}:{{ sonarqube_container_port }}"
 sonarqube_admin_user: admin
-sonarqube_token_name: ansible-gitlab-ci
 
 # Secrets come from Ansible Vault first, with environment variables available
 # for local or CI execution. Empty values are rejected before provisioning.
@@ -46,3 +49,9 @@ sonarqube_bootstrap_token: >-
 dockerhub_token: >-
   {{ vault_dockerhub_token
      | default(lookup('env', 'DOCKERHUB_TOKEN'), true) }}
+app_deploy_aws_access_key_id: >-
+  {{ vault_app_deploy_aws_access_key_id
+     | default(lookup('env', 'APP_DEPLOY_AWS_ACCESS_KEY_ID'), true) }}
+app_deploy_aws_secret_access_key: >-
+  {{ vault_app_deploy_aws_secret_access_key
+     | default(lookup('env', 'APP_DEPLOY_AWS_SECRET_ACCESS_KEY'), true) }}

@@ -1,0 +1,55 @@
+---
+- name: "Check GitLab variable {{ project_variable.key }}"
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects/{{ gitlab_application_project_id }}/variables/{{ project_variable.key | urlencode }}
+    method: GET
+    headers: "{{ gitlab_api_headers }}"
+    return_content: true
+    status_code: [200, 404]
+  register: gitlab_project_variable_state
+  no_log: true
+
+- name: "Create GitLab variable {{ project_variable.key }}"
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects/{{ gitlab_application_project_id }}/variables
+    method: POST
+    headers: "{{ gitlab_api_headers }}"
+    body:
+      key: "{{ project_variable.key }}"
+      value: "{{ project_variable.value }}"
+      protected: "{{ project_variable.protected | bool }}"
+      masked: "{{ project_variable.masked | bool }}"
+      raw: true
+      variable_type: env_var
+      environment_scope: "*"
+    body_format: form-urlencoded
+    status_code: [200, 201]
+  no_log: true
+  when: gitlab_project_variable_state.status == 404
+
+- name: "Update GitLab variable {{ project_variable.key }}"
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects/{{ gitlab_application_project_id }}/variables/{{ project_variable.key | urlencode }}
+    method: PUT
+    headers: "{{ gitlab_api_headers }}"
+    body:
+      value: "{{ project_variable.value }}"
+      protected: "{{ project_variable.protected | bool }}"
+      masked: "{{ project_variable.masked | bool }}"
+      raw: true
+      variable_type: env_var
+      environment_scope: "*"
+    body_format: form-urlencoded
+    status_code: [200]
+  no_log: true
+  when: >-
+    gitlab_project_variable_state.status == 200 and
+    (gitlab_project_variable_state.json.value | default('') != project_variable.value or
+    gitlab_project_variable_state.json.protected | bool != project_variable.protected | bool or
+    gitlab_project_variable_state.json.masked | bool != project_variable.masked | bool or
+    not gitlab_project_variable_state.json.raw | default(false) | bool or
+    gitlab_project_variable_state.json.variable_type | default('') != 'env_var' or
+    gitlab_project_variable_state.json.environment_scope | default('') != '*')

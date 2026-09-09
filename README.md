@@ -47,8 +47,8 @@ flowchart LR
 
     Developer -->|HTTPS| Nginx
     Developer -->|HTTPS| APIGW
-    GitLab -. future pipelines .-> Runner
-    Runner -. future deployment jobs .-> AWS
+    GitLab -->|pipeline jobs| Runner
+    Runner -->|Terraform and application deployment| AWS
 ```
 
 The Ansible playbook configures one Ubuntu host with Docker, GitLab CE,
@@ -123,10 +123,12 @@ Edit `vars.yml` and set at least:
 
 - `gitlab_domain`, such as `gitlab.example.com`.
 - a real Let's Encrypt contact email.
-- the expected GitLab project names and Runner settings.
+- the three application GitLab project names and Runner settings.
+- the Docker Hub username and application deployment AWS region.
 
 Edit `vault.yml` with the GitLab root password, SonarQube database password,
-SonarQube administration credential, and Docker Hub token. Then encrypt it:
+SonarQube administration credential, Docker Hub token, and the scoped application
+deployer AWS access key. Then encrypt it:
 
 ```bash
 ansible-vault encrypt group_vars/all/vault.yml
@@ -135,6 +137,11 @@ ansible-vault encrypt group_vars/all/vault.yml
 The real `vars.yml` and `vault.yml` files are ignored by Git. Secrets can also
 come from the environment variables documented in the example files. Do not
 place credentials in `inventory.ini`, role defaults, or templates.
+
+Before the first complete playbook run, create the
+[application deploy identity](#configure-the-application-deploy-identity) and
+place its access key in the Vault. The preflight checks reject missing deployment
+credentials rather than creating incomplete GitLab projects.
 
 ## Deploy the DevOps host
 
@@ -161,21 +168,52 @@ The roles run in this order:
 | `common` | Base Ubuntu packages and kernel settings |
 | `firewall` | Persistent host rules for TCP 80 and 443 |
 | `docker` | Docker repository, packages, and service |
-| `sonarqube` | Internal SonarQube and PostgreSQL Compose stack, CI token |
+| `sonarqube` | Internal SonarQube stack, projects, and scoped analysis tokens |
 | `gitlab` | GitLab CE and HTTPS configuration |
 | `gitlab_projects` | One-time automation credential and project variables |
 | `gitlab_runner` | One-time Runner creation and Docker-executor registration |
 
 GitLab and SonarQube automation tokens are created once and stored in root-only
-files under `/etc/code-keeper/`. Later playbook runs reuse them. The project
-role supplies `SONAR_TOKEN` and the internal `SONAR_HOST_URL` to existing GitLab
-projects. Runner registration is skipped when
-`/etc/gitlab-runner/config.toml` already exists. The default Docker executor
-runs job containers without privileged mode.
+files under `/etc/code-keeper/`. Later playbook runs reuse them. SonarQube receives
+one project and project-analysis token per application; the project role supplies
+the matching token, internal Sonar URL, Docker Hub credentials, and scoped AWS
+deployer credentials to each GitLab project. It also protects each default branch
+against direct pushes and force pushes. The application name, Docker Hub username,
+and AWS region are public constants in each pipeline. Runner
+registration is skipped when `/etc/gitlab-runner/config.toml` already exists. The
+default Docker executor runs job containers without privileged mode.
 
 Setting `gitlab_runner_privileged=true` restores privileged job containers,
 but it should be used only for jobs whose build strategy requires that level of
 host access.
+
+## Configure the application deploy identity
+
+Create one IAM user named `code-keeper-app-deployer`. It is shared by the three
+application projects but can update only their six staging and production ECS
+services. Task-definition read/register actions require `Resource: "*"` because
+Amazon ECS does not support resource-level permissions for those actions; service
+updates and `iam:PassRole` remain restricted.
+
+Copy [the example policy](docs/aws-app-deployer-policy.json.example) to the
+ignored `docs/aws-app-deployer-policy.json`, replace `<AWS_ACCOUNT_ID>`, and
+create the user and inline policy with an administrator credential:
+
+```bash
+cp docs/aws-app-deployer-policy.json.example docs/aws-app-deployer-policy.json
+aws iam create-user --user-name code-keeper-app-deployer
+aws iam put-user-policy \
+  --user-name code-keeper-app-deployer \
+  --policy-name code-keeper-application-deployment \
+  --policy-document file://docs/aws-app-deployer-policy.json
+aws iam create-access-key --user-name code-keeper-app-deployer
+```
+
+Save the returned key ID and secret immediately in the encrypted Ansible Vault as
+`vault_app_deploy_aws_access_key_id` and
+`vault_app_deploy_aws_secret_access_key`. AWS displays the secret only once. Do not
+commit the rendered policy or command output. The playbook distributes both values
+as protected, masked GitLab variables.
 
 ## Deploy the AWS runtime
 
@@ -183,28 +221,56 @@ The Terraform module creates networking, ECS capacity and services, private
 service discovery, PostgreSQL and RabbitMQ workloads, an internal ALB, Cognito,
 an API Gateway HTTP API, CloudWatch logs, and autoscaling resources.
 
-Create the S3 state bucket named in `cloud-infrastructure/backend.tf` or supply
-equivalent backend settings, then configure the deployment:
+Create the S3 state bucket named in each environment's backend or supply equivalent
+backend settings, then configure the deployment:
 
 ```bash
 cd cloud-infrastructure
-cp terraform.tfvars.example terraform.tfvars
-terraform init
+cp environments/staging/terraform.tfvars.example environments/staging/terraform.tfvars
+terraform -chdir=environments/staging init
 terraform fmt -check -recursive
-terraform validate
-terraform plan
+terraform -chdir=environments/staging validate
+terraform -chdir=environments/staging plan
 ```
 
 Review the plan before applying it:
 
 ```bash
-terraform apply
-terraform output -raw api_gateway_url
+terraform -chdir=environments/staging apply
+terraform -chdir=environments/staging output -raw api_gateway_url
 ```
 
-`api_gateway_url` is the public HTTPS application URL. The committed Terraform
-currently models one environment. Independent staging and production state and
-promotion pipelines remain future work.
+`api_gateway_url` is the public HTTPS application URL. Staging and production use
+the same shared modules with separate VPCs, names, secrets, and remote state. The
+infrastructure repository's GitLab pipeline validates merge requests, applies staging
+from a saved plan, and requires manual approval before applying its saved production
+plan.
+
+## Deliver the applications
+
+Each application repository contains the same small pipeline shape, with only its
+image name, ECS service, and integration dependencies changed:
+
+```text
+Build -> Test -> Scan -> Containerize -> Deploy staging -> Approval -> Deploy production
+```
+
+Push and merge request pipelines compile and package the Python service, run unit
+and integration tests, audit dependencies, and build the Dockerfile with rootless
+BuildKit. SonarQube Community Build analyzes the protected default branch.
+Unprotected pipelines do not receive registry, SonarQube, or AWS credentials and
+do not push or deploy. A protected default-branch pipeline
+pushes a commit-SHA image to Docker Hub, deploys it automatically to staging, and
+waits for manual approval before deploying that same image to production.
+
+GitLab CE supports the blocking manual job but not protected environments. The
+Ansible project role therefore disables direct default-branch pushes and allows only
+Maintainers to merge. On CE, that merge permission is also the production approval
+boundary. The ECS service keeps the old task until the new revision is healthy and
+uses its deployment circuit breaker to roll back failed releases.
+
+See each application README for its test services, GitLab variable contract, and
+deployment troubleshooting steps.
 
 ## Validate the implementation
 
@@ -252,15 +318,15 @@ See [the test guide](docs/testing.md) for service-specific details.
 ## Current delivery status
 
 The repository contains working application code, test suites, container
-definitions, Ansible roles, and modular Terraform. CI/CD pipeline files,
-separate staging and production state, deployment promotion, and rollback jobs
-are not implemented yet. The [project checklist](docs/PROJECT_CHECKLIST.md)
-tracks these remaining items without treating planned work as complete.
+definitions, Ansible roles, modular Terraform, separate staging and production
+state, an infrastructure promotion pipeline, and independent CI/CD pipelines for
+all three applications. Application deployments use commit-SHA images, automatic
+staging promotion, blocking production approval, zero-downtime ECS rolling updates,
+and circuit-breaker rollback.
 
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
-- [Project checklist](docs/PROJECT_CHECKLIST.md)
 - [Ansible command reference](docs/ANSIBLE_CLI.md)
 - [DevOps foundations learning path](docs/DEVOPS_FOUNDATIONS.md)
 - [Ansible concepts](docs/ANSIBLE.md)
@@ -268,6 +334,7 @@ tracks these remaining items without treating planned work as complete.
 - [Networking concepts](docs/NETWORKING.md)
 - [HTTPS concepts](docs/HTTPS.md)
 - [GitLab Runner concepts](docs/GITLAB_RUNNER.md)
+- [Application deploy IAM policy template](docs/aws-app-deployer-policy.json.example)
 
 Primary implementation references:
 

@@ -1,0 +1,55 @@
+---
+- name: Locate the infrastructure GitLab project
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects?search={{ gitlab_infrastructure_project_name | urlencode }}&owned=true&membership=true&per_page=100
+    method: GET
+    headers: "{{ gitlab_api_headers }}"
+    return_content: true
+    status_code: [200]
+  register: gitlab_infrastructure_project_search
+
+- name: Select the exact infrastructure GitLab project
+  ansible.builtin.set_fact:
+    gitlab_infrastructure_project_record: >-
+      {{ gitlab_infrastructure_project_search.json
+      | selectattr('path', 'equalto', gitlab_infrastructure_project_name)
+      | list | first | default({}) }}
+
+- name: Check obsolete infrastructure project variables
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects/{{ gitlab_infrastructure_project_record.id }}/variables/{{ obsolete_variable | urlencode }}
+    method: GET
+    headers: "{{ gitlab_api_headers }}"
+    return_content: true
+    status_code: [200, 404]
+  loop:
+    - DOCKERHUB_TOKEN
+    - SONAR_TOKEN
+  loop_control:
+    loop_var: obsolete_variable
+    label: "{{ obsolete_variable }}"
+  register: gitlab_obsolete_infrastructure_variables
+  no_log: true
+  when: gitlab_infrastructure_project_record.id is defined
+
+- name: Remove obsolete infrastructure project variables
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects/{{ gitlab_infrastructure_project_record.id }}/variables/{{ obsolete_variable | urlencode }}
+    method: DELETE
+    headers: "{{ gitlab_api_headers }}"
+    status_code: [200, 204]
+  when: >-
+    gitlab_infrastructure_project_record.id is defined and
+    gitlab_obsolete_infrastructure_variables.results[obsolete_index].status
+    | default(404) == 200
+  loop:
+    - DOCKERHUB_TOKEN
+    - SONAR_TOKEN
+  loop_control:
+    loop_var: obsolete_variable
+    index_var: obsolete_index
+    label: "{{ obsolete_variable }}"
+  no_log: true

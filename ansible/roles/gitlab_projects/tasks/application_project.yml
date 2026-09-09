@@ -1,0 +1,158 @@
+---
+- name: Locate the application GitLab project
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects?search={{ application_project.name | urlencode }}&owned=true&membership=true&per_page=100
+    method: GET
+    headers: "{{ gitlab_api_headers }}"
+    return_content: true
+    status_code: [200]
+  register: gitlab_application_project_search
+
+- name: Select the exact application GitLab project
+  ansible.builtin.set_fact:
+    gitlab_application_project_record: >-
+      {{ gitlab_application_project_search.json
+      | selectattr('path', 'equalto', application_project.name)
+      | list | first | default({}) }}
+
+- name: Require the application GitLab project to exist
+  ansible.builtin.assert:
+    that:
+      - gitlab_application_project_record.id is defined
+      - gitlab_application_project_record.default_branch is defined
+      - gitlab_application_project_record.default_branch | default('') | length > 0
+    fail_msg: >-
+      GitLab project '{{ application_project.name }}' is missing or has no
+      default branch. Import and initialize it before running this playbook.
+    quiet: true
+
+- name: Select application project identifiers
+  ansible.builtin.set_fact:
+    gitlab_application_project_id: "{{ gitlab_application_project_record.id | int }}"
+    gitlab_application_default_branch: "{{ gitlab_application_project_record.default_branch }}"
+
+- name: Define the application CI/CD variables
+  ansible.builtin.set_fact:
+    gitlab_application_ci_variables:
+      - key: DOCKERHUB_TOKEN
+        value: "{{ dockerhub_token }}"
+        protected: true
+        masked: true
+      - key: AWS_ACCESS_KEY_ID
+        value: "{{ app_deploy_aws_access_key_id }}"
+        protected: true
+        masked: true
+      - key: AWS_SECRET_ACCESS_KEY
+        value: "{{ app_deploy_aws_secret_access_key }}"
+        protected: true
+        masked: true
+      - key: SONAR_HOST_URL
+        value: "{{ sonarqube_ci_url }}"
+        protected: false
+        masked: false
+      - key: SONAR_TOKEN
+        value: "{{ sonarqube_project_tokens[application_project.name] }}"
+        protected: true
+        masked: true
+  no_log: true
+
+- name: Configure the application CI/CD variables
+  ansible.builtin.include_tasks: project_variable.yml
+  loop: "{{ gitlab_application_ci_variables }}"
+  loop_control:
+    loop_var: project_variable
+    label: "{{ project_variable.key }}"
+
+- name: Check the default branch protection
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects/{{ gitlab_application_project_id }}/protected_branches/{{ gitlab_application_default_branch | urlencode }}
+    method: GET
+    headers: "{{ gitlab_api_headers }}"
+    return_content: true
+    status_code: [200, 404]
+  register: gitlab_default_branch_protection
+
+- name: Protect the default branch when needed
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects/{{ gitlab_application_project_id }}/protected_branches
+    method: POST
+    headers: "{{ gitlab_api_headers }}"
+    body:
+      name: "{{ gitlab_application_default_branch }}"
+      merge_access_level: "{{ gitlab_protected_branch_merge_access_level }}"
+      push_access_level: "{{ gitlab_protected_branch_push_access_level }}"
+      unprotect_access_level: "{{ gitlab_protected_branch_unprotect_access_level }}"
+      allow_force_push: false
+    body_format: form-urlencoded
+    status_code: [200, 201]
+  when: gitlab_default_branch_protection.status == 404
+
+- name: Require editable access entries on an existing branch protection
+  ansible.builtin.assert:
+    that:
+      - gitlab_default_branch_protection.json.push_access_levels | length > 0
+      - gitlab_default_branch_protection.json.merge_access_levels | length > 0
+    fail_msg: >-
+      The default branch protection for '{{ application_project.name }}' is
+      inherited or has no editable role entries. Configure it in GitLab.
+    quiet: true
+  when: gitlab_default_branch_protection.status == 200
+
+- name: Build protected-branch access updates
+  ansible.builtin.set_fact:
+    gitlab_push_access_updates: []
+    gitlab_merge_access_updates: []
+  when: gitlab_default_branch_protection.status == 200
+
+- name: Restrict every existing push access entry
+  ansible.builtin.set_fact:
+    gitlab_push_access_updates: >-
+      {{ gitlab_push_access_updates + [{
+        'id': access_entry.id,
+        'access_level': gitlab_protected_branch_push_access_level
+      }] }}
+  loop: >-
+    {{ gitlab_default_branch_protection.json.push_access_levels | default([]) }}
+  loop_control:
+    loop_var: access_entry
+    label: "{{ access_entry.id }}"
+  when: gitlab_default_branch_protection.status == 200
+
+- name: Restrict every existing merge access entry
+  ansible.builtin.set_fact:
+    gitlab_merge_access_updates: >-
+      {{ gitlab_merge_access_updates + [{
+        'id': access_entry.id,
+        'access_level': gitlab_protected_branch_merge_access_level
+      }] }}
+  loop: >-
+    {{ gitlab_default_branch_protection.json.merge_access_levels | default([]) }}
+  loop_control:
+    loop_var: access_entry
+    label: "{{ access_entry.id }}"
+  when: gitlab_default_branch_protection.status == 200
+
+- name: Enforce Maintainer-only merge and no direct push
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_internal_url }}/api/v4/projects/{{ gitlab_application_project_id }}/protected_branches/{{ gitlab_application_default_branch | urlencode }}
+    method: PATCH
+    headers: "{{ gitlab_api_headers }}"
+    body:
+      allow_force_push: false
+      allowed_to_push: "{{ gitlab_push_access_updates }}"
+      allowed_to_merge: "{{ gitlab_merge_access_updates }}"
+    body_format: json
+    status_code: [200]
+  when: >-
+    gitlab_default_branch_protection.status == 200 and
+    (gitlab_default_branch_protection.json.allow_force_push | bool or
+    gitlab_default_branch_protection.json.push_access_levels
+    | map(attribute='access_level') | list
+    | difference([gitlab_protected_branch_push_access_level]) | length > 0 or
+    gitlab_default_branch_protection.json.merge_access_levels
+    | map(attribute='access_level') | list
+    | difference([gitlab_protected_branch_merge_access_level]) | length > 0)
