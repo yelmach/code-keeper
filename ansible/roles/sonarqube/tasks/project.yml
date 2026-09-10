@@ -1,0 +1,87 @@
+---
+- name: Check whether the SonarQube project exists
+  ansible.builtin.uri:
+    url: >-
+      {{ sonarqube_host_url }}/api/components/show?component={{ sonar_project.sonar_project_key | urlencode }}
+    method: GET
+    headers: "{{ sonarqube_admin_auth_headers }}"
+    return_content: true
+    status_code: [200, 404]
+  register: sonarqube_project_lookup
+
+- name: Create the SonarQube project when missing
+  ansible.builtin.uri:
+    url: "{{ sonarqube_host_url }}/api/projects/create"
+    method: POST
+    headers: "{{ sonarqube_admin_auth_headers }}"
+    body:
+      name: "{{ sonar_project.name }}"
+      project: "{{ sonar_project.sonar_project_key }}"
+      mainBranch: "{{ sonar_project.default_branch }}"
+    body_format: form-urlencoded
+    status_code: [200, 201]
+  when: sonarqube_project_lookup.status == 404
+
+- name: Check for the stored project analysis token
+  ansible.builtin.stat:
+    path: "{{ sonarqube_project_token_directory }}/{{ sonar_project.name }}"
+  register: sonarqube_project_token_state
+
+- name: Read the stored project analysis token
+  ansible.builtin.slurp:
+    src: "{{ sonarqube_project_token_directory }}/{{ sonar_project.name }}"
+  register: sonarqube_project_token_file_content
+  no_log: true
+  when: sonarqube_project_token_state.stat.exists
+
+- name: Select the stored project analysis token
+  ansible.builtin.set_fact:
+    sonarqube_current_project_token: >-
+      {{ sonarqube_project_token_file_content.content | b64decode | trim }}
+  no_log: true
+  when: sonarqube_project_token_state.stat.exists
+
+- name: Generate a project-scoped analysis token
+  ansible.builtin.uri:
+    url: "{{ sonarqube_host_url }}/api/user_tokens/generate"
+    method: POST
+    headers: "{{ sonarqube_admin_auth_headers }}"
+    return_content: true
+    body:
+      name: "gitlab-ci-{{ sonar_project.name }}"
+      type: PROJECT_ANALYSIS_TOKEN
+      projectKey: "{{ sonar_project.sonar_project_key }}"
+    body_format: form-urlencoded
+    status_code: [200, 201]
+  register: sonarqube_project_token_creation
+  retries: "{{ sonarqube_token_retries }}"
+  delay: "{{ sonarqube_token_delay }}"
+  until: >-
+    sonarqube_project_token_creation.json is defined and
+    sonarqube_project_token_creation.json.token is defined
+  no_log: true
+  when: not sonarqube_project_token_state.stat.exists
+
+- name: Select the new project analysis token
+  ansible.builtin.set_fact:
+    sonarqube_current_project_token: "{{ sonarqube_project_token_creation.json.token }}"
+  no_log: true
+  when: not sonarqube_project_token_state.stat.exists
+
+- name: Persist the new project analysis token
+  ansible.builtin.copy:
+    content: "{{ sonarqube_current_project_token }}\n"
+    dest: "{{ sonarqube_project_token_directory }}/{{ sonar_project.name }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: not sonarqube_project_token_state.stat.exists
+
+- name: Add the project analysis token to the in-memory map
+  ansible.builtin.set_fact:
+    sonarqube_project_tokens: >-
+      {{ sonarqube_project_tokens | combine({
+        sonar_project.name: sonarqube_current_project_token
+      }) }}
+  no_log: true

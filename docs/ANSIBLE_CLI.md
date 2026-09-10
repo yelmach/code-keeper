@@ -407,6 +407,8 @@ export SONAR_ADMIN_PASSWORD='value-from-a-secure-source'
 export SONARQUBE_DATABASE_PASSWORD='value-from-a-secure-source'
 export GITLAB_ROOT_PASSWORD='value-from-a-secure-source'
 export DOCKERHUB_TOKEN='value-from-a-secure-source'
+export APP_DEPLOY_AWS_ACCESS_KEY_ID='value-from-a-secure-source'
+export APP_DEPLOY_AWS_SECRET_ACCESS_KEY='value-from-a-secure-source'
 ansible-playbook -i inventory.ini playbook.yml --ask-vault-pass
 ```
 

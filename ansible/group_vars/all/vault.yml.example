@@ -5,7 +5,9 @@
 # example, playbook.yml, role defaults, or role tasks.
 # Environment alternatives are GITLAB_ROOT_PASSWORD,
 # SONARQUBE_DATABASE_PASSWORD, SONAR_ADMIN_PASSWORD,
-# SONAR_BOOTSTRAP_TOKEN, and DOCKERHUB_TOKEN.
+# SONAR_BOOTSTRAP_TOKEN, DOCKERHUB_TOKEN,
+# APP_DEPLOY_AWS_ACCESS_KEY_ID, APP_DEPLOY_AWS_SECRET_ACCESS_KEY,
+# TERRAFORM_AWS_ACCESS_KEY_ID, and TERRAFORM_AWS_SECRET_ACCESS_KEY.
 vault_gitlab_root_password: "replace-with-a-strong-GitLab-root-password"
 # For an existing PostgreSQL volume, use its current password. Changing this
 # value alone does not rotate a password already stored inside PostgreSQL.
@@ -14,3 +16,13 @@ vault_sonarqube_database_password: "replace-with-the-current-or-new-database-pas
 vault_sonarqube_admin_password: "replace-with-the-SonarQube-admin-password"
 vault_sonarqube_bootstrap_token: ""
 vault_dockerhub_token: "replace-with-a-Docker-Hub-PAT-with-Write-permission"
+vault_app_deploy_aws_access_key_id: "replace-with-code-keeper-app-deployer-access-key-id"
+vault_app_deploy_aws_secret_access_key: "replace-with-code-keeper-app-deployer-secret-access-key"
+vault_terraform_aws_access_key_id: "replace-with-code-keeper-terraform-access-key-id"
+vault_terraform_aws_secret_access_key: "replace-with-code-keeper-terraform-secret-access-key"
+vault_staging_billing_db_password: "replace-with-staging-billing-password"
+vault_staging_inventory_db_password: "replace-with-staging-inventory-password"
+vault_staging_rabbitmq_password: "replace-with-staging-rabbitmq-password"
+vault_production_billing_db_password: "replace-with-production-billing-password"
+vault_production_inventory_db_password: "replace-with-production-inventory-password"
+vault_production_rabbitmq_password: "replace-with-production-rabbitmq-password"

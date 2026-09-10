@@ -41,6 +41,62 @@
           group_vars/all/vault.yml or export DOCKERHUB_TOKEN.
         quiet: true
 
+    - name: Validate application deployment AWS credentials
+      ansible.builtin.assert:
+        that:
+          - >-
+            app_deploy_aws_access_key_id
+            | default('', true)
+            | string
+            | length > 0
+          - >-
+            app_deploy_aws_secret_access_key
+            | default('', true)
+            | string
+            | length > 0
+        fail_msg: >-
+          Missing application deployer AWS credentials. Define
+          vault_app_deploy_aws_access_key_id and
+          vault_app_deploy_aws_secret_access_key in the encrypted vault, or
+          export APP_DEPLOY_AWS_ACCESS_KEY_ID and
+          APP_DEPLOY_AWS_SECRET_ACCESS_KEY.
+        quiet: true
+
+    - name: Validate Terraform AWS credentials
+      ansible.builtin.assert:
+        that:
+          - >-
+            terraform_aws_access_key_id
+            | default('', true)
+            | string
+            | length > 0
+          - >-
+            terraform_aws_secret_access_key
+            | default('', true)
+            | string
+            | length > 0
+        fail_msg: >-
+          Missing Terraform AWS credentials. Define
+          vault_terraform_aws_access_key_id and
+          vault_terraform_aws_secret_access_key in the encrypted vault, or
+          export TERRAFORM_AWS_ACCESS_KEY_ID and
+          TERRAFORM_AWS_SECRET_ACCESS_KEY.
+        quiet: true
+
+    - name: Validate Terraform workload passwords
+      ansible.builtin.assert:
+        that:
+          - staging_billing_db_password | default('', true) | string | length > 0
+          - staging_inventory_db_password | default('', true) | string | length > 0
+          - staging_rabbitmq_password | default('', true) | string | length > 0
+          - production_billing_db_password | default('', true) | string | length > 0
+          - production_inventory_db_password | default('', true) | string | length > 0
+          - production_rabbitmq_password | default('', true) | string | length > 0
+        fail_msg: >-
+          Define all staging and production database and RabbitMQ passwords in
+          the encrypted Vault before configuring GitLab.
+        quiet: true
+
     - name: Validate SonarQube API authentication secret
       ansible.builtin.assert:
         that:

@@ -2,6 +2,9 @@
 gitlab_api_token_expiration_days: 365
 gitlab_api_secret_directory: /etc/code-keeper
 gitlab_api_token_file: "{{ gitlab_api_secret_directory }}/gitlab-api-token"
-gitlab_dockerhub_token_variable_name: DOCKERHUB_TOKEN
-gitlab_sonarqube_token_variable_name: SONAR_TOKEN
-gitlab_sonarqube_url_variable_name: SONAR_HOST_URL
+gitlab_project_namespace: "{{ gitlab_api_user }}"
+gitlab_protected_branch_merge_access_level: 40
+gitlab_protected_branch_push_access_level: 0
+gitlab_protected_branch_unprotect_access_level: 40
+gitlab_infrastructure_project_name: cloud-infrastructure
+gitlab_infrastructure_aws_region: eu-west-2

@@ -9,5 +9,8 @@ gitlab_runner_docker_group: docker
 gitlab_runner_config_path: /etc/gitlab-runner/config.toml
 gitlab_runner_default_image: docker:24.0.7
 gitlab_runner_privileged: false
+gitlab_runner_security_opt:
+  - seccomp:unconfined
+  - apparmor:unconfined
 gitlab_runner_run_untagged: true
 gitlab_runner_locked: false
