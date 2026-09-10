@@ -72,3 +72,6 @@
   loop_control:
     loop_var: application_project
     label: "{{ application_project.name }}"
+
+- name: Configure the infrastructure GitLab project
+  ansible.builtin.include_tasks: infrastructure_project.yml

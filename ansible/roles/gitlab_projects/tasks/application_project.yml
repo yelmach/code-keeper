@@ -1,8 +1,13 @@
 ---
+- name: Select the application GitLab project path
+  ansible.builtin.set_fact:
+    gitlab_application_project_path: >-
+      {{ gitlab_project_namespace }}/{{ application_project.name }}
+
 - name: Locate the application GitLab project
   ansible.builtin.uri:
     url: >-
-      {{ gitlab_internal_url }}/api/v4/projects?search={{ application_project.name | urlencode }}&owned=true&membership=true&per_page=100
+      {{ gitlab_internal_url }}/api/v4/projects?search={{ application_project.name | urlencode }}&per_page=100
     method: GET
     headers: "{{ gitlab_api_headers }}"
     return_content: true
@@ -13,7 +18,7 @@
   ansible.builtin.set_fact:
     gitlab_application_project_record: >-
       {{ gitlab_application_project_search.json
-      | selectattr('path', 'equalto', application_project.name)
+      | selectattr('path_with_namespace', 'equalto', gitlab_application_project_path)
       | list | first | default({}) }}
 
 - name: Require the application GitLab project to exist
@@ -23,7 +28,7 @@
       - gitlab_application_project_record.default_branch is defined
       - gitlab_application_project_record.default_branch | default('') | length > 0
     fail_msg: >-
-      GitLab project '{{ application_project.name }}' is missing or has no
+      GitLab project '{{ gitlab_application_project_path }}' is missing or has no
       default branch. Import and initialize it before running this playbook.
     quiet: true
 
@@ -31,6 +36,7 @@
   ansible.builtin.set_fact:
     gitlab_application_project_id: "{{ gitlab_application_project_record.id | int }}"
     gitlab_application_default_branch: "{{ gitlab_application_project_record.default_branch }}"
+    gitlab_target_project_id: "{{ gitlab_application_project_record.id | int }}"
 
 - name: Define the application CI/CD variables
   ansible.builtin.set_fact:

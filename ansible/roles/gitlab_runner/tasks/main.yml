@@ -75,6 +75,14 @@
     replace: '\g<1>{{ gitlab_runner_privileged | ternary("true", "false") }}'
   notify: Restart GitLab Runner
 
+- name: Allow the system calls required by rootless BuildKit
+  ansible.builtin.lineinfile:
+    path: "{{ gitlab_runner_config_path }}"
+    regexp: '^\s*security_opt\s*='
+    line: '    security_opt = {{ gitlab_runner_security_opt | to_json }}'
+    insertafter: '^\s*\[runners\.docker\]\s*$'
+  notify: Restart GitLab Runner
+
 - name: Connect Runner jobs to the internal SonarQube network
   ansible.builtin.lineinfile:
     path: "{{ gitlab_runner_config_path }}"

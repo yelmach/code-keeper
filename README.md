@@ -123,12 +123,15 @@ Edit `vars.yml` and set at least:
 
 - `gitlab_domain`, such as `gitlab.example.com`.
 - a real Let's Encrypt contact email.
+- `gitlab_project_namespace`, set to the GitLab user or group containing the
+  application projects.
 - the three application GitLab project names and Runner settings.
 - the Docker Hub username and application deployment AWS region.
 
 Edit `vault.yml` with the GitLab root password, SonarQube database password,
-SonarQube administration credential, Docker Hub token, and the scoped application
-deployer AWS access key. Then encrypt it:
+SonarQube administration credential, Docker Hub token, the scoped application
+deployer and Terraform AWS access keys, and the three workload passwords for each
+environment. Then encrypt it:
 
 ```bash
 ansible-vault encrypt group_vars/all/vault.yml
@@ -177,11 +180,17 @@ GitLab and SonarQube automation tokens are created once and stored in root-only
 files under `/etc/code-keeper/`. Later playbook runs reuse them. SonarQube receives
 one project and project-analysis token per application; the project role supplies
 the matching token, internal Sonar URL, Docker Hub credentials, and scoped AWS
-deployer credentials to each GitLab project. It also protects each default branch
-against direct pushes and force pushes. The application name, Docker Hub username,
-and AWS region are public constants in each pipeline. Runner
+deployer credentials to each application GitLab project. It also publishes the
+separate Terraform AWS credentials, region, and environment-specific workload
+passwords to the infrastructure project. All credential and password variables are
+protected and masked. The role protects each application
+default branch against direct pushes and force pushes. The application name, Docker
+Hub username, and AWS region are public constants in each application pipeline. Runner
 registration is skipped when `/etc/gitlab-runner/config.toml` already exists. The
-default Docker executor runs job containers without privileged mode.
+default Docker executor runs job containers without privileged mode. Its seccomp
+and AppArmor profiles are unconfined so the rootless BuildKit image can create its
+nested user and mount namespaces; the pipeline's
+`--oci-worker-no-process-sandbox` flag avoids requiring an unmasked `/proc`.
 
 Setting `gitlab_runner_privileged=true` restores privileged job containers,
 but it should be used only for jobs whose build strategy requires that level of
@@ -226,11 +235,11 @@ backend settings, then configure the deployment:
 
 ```bash
 cd cloud-infrastructure
-cp environments/staging/terraform.tfvars.example environments/staging/terraform.tfvars
+cp environments/staging/terraform.tfvars.example environments/staging/secrets.auto.tfvars
 terraform -chdir=environments/staging init
 terraform fmt -check -recursive
 terraform -chdir=environments/staging validate
-terraform -chdir=environments/staging plan
+terraform -chdir=environments/staging plan -var-file=configuration.tfvars
 ```
 
 Review the plan before applying it:

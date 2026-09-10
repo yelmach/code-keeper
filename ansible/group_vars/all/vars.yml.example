@@ -7,6 +7,7 @@ gitlab_external_url: "https://{{ gitlab_domain }}"
 gitlab_internal_url: "{{ gitlab_external_url }}"
 gitlab_api_user: root
 gitlab_api_token_name: ansible-control-plane
+gitlab_project_namespace: "your GitLab user or group path"
 gitlab_letsencrypt_contact_emails:
   - "your email here"
 
@@ -25,6 +26,9 @@ gitlab_runner_description: local-docker-runner
 gitlab_runner_tags: local,ansible,docker
 gitlab_runner_executor: docker
 gitlab_runner_privileged: false
+gitlab_runner_security_opt:
+  - seccomp:unconfined
+  - apparmor:unconfined
 
 # Ansible runs on the same host as SonarQube, so loopback avoids relying on
 # public-IP hairpin routing for health checks and API calls.
@@ -55,3 +59,15 @@ app_deploy_aws_access_key_id: >-
 app_deploy_aws_secret_access_key: >-
   {{ vault_app_deploy_aws_secret_access_key
      | default(lookup('env', 'APP_DEPLOY_AWS_SECRET_ACCESS_KEY'), true) }}
+terraform_aws_access_key_id: >-
+  {{ vault_terraform_aws_access_key_id
+     | default(lookup('env', 'TERRAFORM_AWS_ACCESS_KEY_ID'), true) }}
+terraform_aws_secret_access_key: >-
+  {{ vault_terraform_aws_secret_access_key
+     | default(lookup('env', 'TERRAFORM_AWS_SECRET_ACCESS_KEY'), true) }}
+staging_billing_db_password: "{{ vault_staging_billing_db_password }}"
+staging_inventory_db_password: "{{ vault_staging_inventory_db_password }}"
+staging_rabbitmq_password: "{{ vault_staging_rabbitmq_password }}"
+production_billing_db_password: "{{ vault_production_billing_db_password }}"
+production_inventory_db_password: "{{ vault_production_inventory_db_password }}"
+production_rabbitmq_password: "{{ vault_production_rabbitmq_password }}"
